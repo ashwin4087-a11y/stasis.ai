@@ -98,7 +98,7 @@ STASIS.ai is being developed collaboratively, with the AI workflow divided into 
 
 The responsibilities below describe the planned ownership and contribution scope. They should not be read as a claim that every listed component is already implemented or production-ready. Implementation status is tracked separately in the section below.
 
-### Member 1 — Retrieval and Knowledge Pipeline
+### Member 1 — Selva Sudar Karthika A: Retrieval and Knowledge Pipeline
 
 **Primary focus:** document understanding, indexing, and retrieval.
 
@@ -120,7 +120,7 @@ This track is responsible for turning uploaded legal documents into structured, 
 
 **Relevant engineering areas:** Python, PyMuPDF, text processing, chunking strategies, Sentence Transformers, embeddings, PostgreSQL, pgvector, full-text search, information retrieval, hybrid search, and retrieval evaluation.
 
-### Member 2 — RAG Generation and Legal Intelligence
+### Member 2 — Ashwin Perumal S R: RAG Generation and Legal Intelligence
 
 **Primary focus:** evidence-grounded generation, verification, and legal analysis.
 
