@@ -6,6 +6,10 @@ STASIS.ai is a legal-document intelligence engineering project exploring how AI 
 
 Its central idea is simple: legal analysis should not stop at generating an answer. It should show the source evidence, preserve document context, and make every important claim verifiable.
 
+**Developed by:**
+- Ashwin Perumal S R
+- Selva Sudar Karthika A
+
 > **Project status:** STASIS is under active development. The repository contains a React/Vite frontend, a legacy Express server with Gemini-powered demo endpoints, and an early FastAPI backend foundation. A complete local-first RAG workflow has not yet been verified end to end. Some current screens and data are demonstrative rather than fully operational.
 
 ---
