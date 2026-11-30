@@ -1,0 +1,7 @@
+{
+  "benchmark_version": "0.1.0-horizon1",
+  "jurisdiction": "India",
+  "domain": "Labour and Employment Law",
+  "split_policy": "instrument_level_isolation",
+  "target_pairs": 30
+}
