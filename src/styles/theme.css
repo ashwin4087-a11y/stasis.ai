@@ -1,0 +1,278 @@
+:root {
+  /* Forest Green × Sand Beige Brand Palette (Single Source of Truth) */
+  --stasis-forest: #203D32;
+  --stasis-dark-forest: #172F27;
+  --stasis-deep-forest: #13261F;
+  --stasis-elevated-forest: #1B362D;
+  --stasis-forest-surface: #304D40;
+  --stasis-sand-beige: #E9DFC9;
+  --stasis-warm-sand: #D9C9AC;
+  --stasis-soft-ivory: #F6F2E9;
+  --stasis-pure-paper: #FCFAF5;
+  --stasis-terracotta: #B98261;
+  --stasis-champagne: #C5AE83;
+  --stasis-sage: #9BA58A;
+  --stasis-dark-olive: #293B30;
+  --stasis-muted-grey: #788078;
+  --stasis-soft-border: #DCD4C4;
+
+  /* Legacy alias mappings so any var(--bg-dark-*) resolves to Forest Green tones */
+  --bg-dark-0: var(--stasis-deep-forest);
+  --bg-dark-1: var(--stasis-dark-forest);
+  --bg-dark-2: var(--stasis-forest);
+  --bg-dark-3: var(--stasis-forest-surface);
+  --bg-dark-4: var(--stasis-forest-surface);
+  --bg-dark-warm: var(--stasis-elevated-forest);
+
+  /* Unified Semantic Hierarchy Tokens (100% Forest Green × Sand Beige Consistency) */
+  --surface-page: var(--stasis-dark-forest);               /* #172F27 - Main page background matching Hero & Navbar */
+  --surface-elevated: var(--stasis-elevated-forest);       /* #1B362D - Subtle tonal forest shift for thesis & CTA bands */
+  --surface-thesis: var(--stasis-elevated-forest);         /* #1B362D - Warm forest editorial thesis band */
+  --surface-footer: var(--stasis-deep-forest);             /* #13261F - Grounded deep forest institutional footer */
+  --surface-card: var(--stasis-forest);                    /* #203D32 - Primary card surface (matches Hero finding card) */
+  --surface-card-inner: var(--stasis-dark-forest);         /* #172F27 - Inset well inside a #203D32 card */
+  --surface-card-inset: var(--stasis-dark-forest);         /* #172F27 - Inset well inside a #203D32 card */
+  --surface-card-elevated: var(--stasis-forest-surface);   /* #304D40 - Elevated forest surface / inner card / icon badge */
+  --surface-nav: var(--stasis-dark-forest);                /* #172F27 - Deep forest navigation */
+  --surface-forest: var(--stasis-forest);                  /* #203D32 - Forest surface */
+  --surface-forest-card: var(--stasis-forest-surface);     /* #304D40 - Highlighted elevated forest card surface */
+  --surface-forest-elevated: var(--stasis-forest-surface); /* #304D40 - Elevated forest surface */
+
+  --border-subtle: var(--stasis-forest-surface);           /* #304D40 - Section & inset borders */
+  --border-card: var(--stasis-forest-surface);             /* #304D40 - Standard card border */
+  --border-forest: var(--stasis-forest-surface);           /* #304D40 - Forest border */
+  --border-sand: var(--stasis-sand-beige);                 /* #E9DFC9 - Active & fine highlight border */
+
+  --text-primary: var(--stasis-soft-ivory);                /* #F6F2E9 - Main warm ivory text */
+  --text-secondary: var(--stasis-sand-beige);              /* #E9DFC9 - Secondary sand beige text */
+  --text-muted: var(--stasis-sage);                        /* #9BA58A - Muted institutional sage text */
+  --text-metadata: var(--stasis-sage);                     /* #9BA58A - Metadata and evidence labels */
+  --action-primary: var(--stasis-terracotta);              /* #B98261 - Primary CTA muted terracotta */
+  --highlight-active: var(--stasis-sand-beige);            /* #E9DFC9 - Active state and fine highlights */
+
+  /* B1 Single Typeface System: Geist + Geist Mono only */
+  --font-sans: 'Geist', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: 'Geist Mono', monospace;
+
+  /* B2 Spacing Tokens (Spacing-0 to Spacing-900) */
+  --spacing-0: 0px;
+  --spacing-25: 2px;
+  --spacing-50: 4px;
+  --spacing-100: 8px;
+  --spacing-150: 12px;
+  --spacing-200: 16px;
+  --spacing-300: 24px;
+  --spacing-400: 32px;
+  --spacing-500: 40px;
+  --spacing-600: 48px;
+  --spacing-700: 64px;
+  --spacing-800: 80px;
+  --spacing-900: 96px;
+
+  /* B7 Single Base Curve */
+  --ease-base: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+
+/* B1 Named Text Style Tokens (Geist only, zero italics, max weight 600) */
+.heading-1 {
+  font-size: 3.75rem;
+  line-height: 1;
+  font-weight: 600;
+  font-style: normal;
+  text-wrap: balance;
+}
+
+.heading-2 {
+  font-size: 3rem;
+  line-height: 1;
+  font-weight: 600;
+  font-style: normal;
+  text-wrap: balance;
+}
+
+.heading-3 {
+  font-size: 2.25rem;
+  line-height: 2.5rem;
+  font-weight: 600;
+  font-style: normal;
+  text-wrap: balance;
+}
+
+.heading-4 {
+  font-size: 1.875rem;
+  line-height: 2.25rem;
+  font-weight: 600;
+  font-style: normal;
+  text-wrap: balance;
+}
+
+.heading-5 {
+  font-size: 1.5rem;
+  line-height: 2rem;
+  font-weight: 600;
+  font-style: normal;
+  text-wrap: balance;
+}
+
+.heading-6 {
+  font-size: 1.25rem;
+  line-height: 1.75rem;
+  font-weight: 600;
+  font-style: normal;
+  text-wrap: balance;
+}
+
+.title-1 {
+  font-size: 1.25rem;
+  line-height: 1.75rem;
+  font-weight: 500;
+  font-style: normal;
+}
+
+.title-2 {
+  font-size: 1.125rem;
+  line-height: 1.75rem;
+  font-weight: 500;
+  font-style: normal;
+}
+
+.title-3 {
+  font-size: 1rem;
+  line-height: 1.5rem;
+  font-weight: 500;
+  font-style: normal;
+}
+
+.title-4 {
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  font-weight: 500;
+  font-style: normal;
+}
+
+.title-5 {
+  font-size: 0.75rem;
+  line-height: 1rem;
+  font-weight: 500;
+  font-style: normal;
+}
+
+.body-1 {
+  font-size: 1rem;
+  line-height: 1.5rem;
+  font-weight: 600;
+  font-style: normal;
+  text-wrap: pretty;
+}
+
+.body-2 {
+  font-size: 1rem;
+  line-height: 1.5rem;
+  font-weight: 500;
+  font-style: normal;
+  text-wrap: pretty;
+}
+
+.body-3 {
+  font-size: 1rem;
+  line-height: 1.5rem;
+  font-weight: 400;
+  font-style: normal;
+  text-wrap: pretty;
+}
+
+.body-4 {
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  font-weight: 600;
+  font-style: normal;
+  text-wrap: pretty;
+}
+
+.body-5 {
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  font-weight: 500;
+  font-style: normal;
+  text-wrap: pretty;
+}
+
+.body-6 {
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  font-weight: 400;
+  font-style: normal;
+  text-wrap: pretty;
+}
+
+.button-lg {
+  font-size: 1.125rem;
+  line-height: 1.75rem;
+  font-weight: 600;
+  font-style: normal;
+}
+
+.button-md {
+  font-size: 1rem;
+  line-height: 1.5rem;
+  font-weight: 600;
+  font-style: normal;
+}
+
+.button-sm {
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  font-weight: 600;
+  font-style: normal;
+}
+
+.button-xsm {
+  font-size: 0.75rem;
+  line-height: 1rem;
+  font-weight: 600;
+  font-style: normal;
+}
+
+.caption-1 {
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  font-weight: 500;
+  font-style: normal;
+}
+
+.caption-2 {
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  font-weight: 400;
+  font-style: normal;
+}
+
+.caption-3 {
+  font-size: 0.75rem;
+  line-height: 1rem;
+  font-weight: 600;
+  font-style: normal;
+}
+
+.caption-4 {
+  font-size: 0.75rem;
+  line-height: 1rem;
+  font-weight: 500;
+  font-style: normal;
+}
+
+.caption-5 {
+  font-size: 0.75rem;
+  line-height: 1rem;
+  font-weight: 400;
+  font-style: normal;
+}
+
+/* B5 Hero Text-Only Gradient Rule (Left to right Soft Ivory #F6F2E9 to Warm Sand #D9C9AC) */
+.hero-heading-gradient-dark {
+  background: linear-gradient(90deg, #F6F2E9 0%, #D9C9AC 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+}

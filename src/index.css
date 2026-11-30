@@ -1,0 +1,32 @@
+@import "tailwindcss";
+@import "./styles/theme.css";
+
+@layer base {
+  body {
+    font-family: var(--font-sans);
+    background-color: var(--surface-page);
+    color: var(--text-primary);
+    font-style: normal;
+  }
+
+  h1, h2, h3, h4, h5, h6 {
+    font-family: var(--font-sans);
+    font-style: normal;
+    text-wrap: balance;
+  }
+
+  p {
+    font-style: normal;
+    text-wrap: pretty;
+  }
+
+  code, pre, .font-mono {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    font-style: normal;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
