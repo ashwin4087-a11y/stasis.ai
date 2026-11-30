@@ -1,0 +1,6 @@
+{
+  "name": "STASIS.ai",
+  "description": "AI-powered Legal Intelligence & Regulatory Reasoning Platform for Indian labour legislation, featuring temporal reasoning, knowledge graphs, contradiction detection, and research copilot.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

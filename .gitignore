@@ -1,0 +1,37 @@
+# JavaScript dependencies and generated output
+node_modules/
+build/
+dist/
+coverage/
+
+# Python environments, bytecode, and test/tool caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
+
+# Local databases, uploads, and runtime storage
+*.db
+*.sqlite
+*.sqlite3
+storage/
+uploads/
+
+# Operating system, editor, and temporary files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.log
+*.swp
+
+# AI Studio exports and duplicate generated assets
+/public/assets/aistudio/
