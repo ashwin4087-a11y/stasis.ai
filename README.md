@@ -92,6 +92,88 @@ Grounded answer / provision analysis
 
 The architecture is intentionally a **modular monolith**. Microservices, distributed task queues, and agent frameworks are not prerequisites for the core RAG workflow.
 
+## Engineering ownership and contribution areas
+
+STASIS.ai is being developed collaboratively, with the AI workflow divided into two complementary engineering tracks. Both tracks contribute directly to the RAG and AI engine: one focuses on preparing and retrieving reliable evidence, while the other focuses on reasoning over that evidence and generating verifiable responses.
+
+The responsibilities below describe the planned ownership and contribution scope. They should not be read as a claim that every listed component is already implemented or production-ready. Implementation status is tracked separately in the section below.
+
+### Member 1 — Retrieval and Knowledge Pipeline
+
+**Primary focus:** document understanding, indexing, and retrieval.
+
+This track is responsible for turning uploaded legal documents into structured, searchable evidence that the generation layer can consume.
+
+| Responsibility | Engineering scope |
+|---|---|
+| Document ingestion | Design the PDF ingestion workflow and handle document-level metadata, identifiers, and processing states. |
+| Text extraction | Extract text from PDFs with PyMuPDF while retaining page boundaries and source locations. |
+| Structure-aware chunking | Split documents into retrieval-ready chunks using page, heading, section, and paragraph context rather than arbitrary text windows alone. |
+| Metadata and provenance | Preserve document IDs, page numbers, section labels, chunk IDs, and source text so retrieved passages can be traced back to the original document. |
+| Embedding generation | Evaluate and integrate local Sentence Transformers models to generate vector representations without depending on hosted embedding APIs. |
+| Vector indexing | Design the chunk/vector persistence layer using PostgreSQL and pgvector. |
+| Keyword retrieval | Implement lexical retrieval using PostgreSQL full-text search to complement semantic similarity. |
+| Hybrid retrieval | Combine semantic and keyword result sets, using Reciprocal Rank Fusion (RRF) or another evaluated fusion strategy. |
+| Retrieval quality | Build representative test queries and assess whether the correct passages are retrieved, including page and section relevance. |
+
+**Expected outputs:** a repeatable ingestion pipeline, traceable document chunks, a persistent searchable index, and a retrieval interface that returns ranked passages with their source metadata.
+
+**Relevant engineering areas:** Python, PyMuPDF, text processing, chunking strategies, Sentence Transformers, embeddings, PostgreSQL, pgvector, full-text search, information retrieval, hybrid search, and retrieval evaluation.
+
+### Member 2 — RAG Generation and Legal Intelligence
+
+**Primary focus:** evidence-grounded generation, verification, and legal analysis.
+
+This track is responsible for converting retrieved evidence into useful answers while making the system explicit about what the source material does and does not establish.
+
+| Responsibility | Engineering scope |
+|---|---|
+| Local LLM runtime | Integrate Ollama as the local inference runtime and evaluate suitable models for the available hardware and task requirements. |
+| Context construction | Select, order, and format retrieved passages into bounded model context while preserving source identifiers and page references. |
+| Prompt engineering | Design prompts that instruct the model to answer from supplied evidence, distinguish source statements from inference, and avoid unsupported conclusions. |
+| Grounded generation | Implement the answer-generation stage of the RAG pipeline, including clear handling of incomplete or conflicting evidence. |
+| Citation handling | Carry source metadata through generation and associate answer claims with the passages that support them. |
+| Citation verification | Check quoted passages and page references against the extracted source text; reject or flag citations that cannot be verified. |
+| Abstention and uncertainty | Define conditions under which the system should ask for clarification, qualify an answer, or abstain because the corpus does not provide sufficient support. |
+| Legal claim extraction | Develop structured representations of claims, obligations, conditions, exceptions, and other relevant elements in legal provisions. |
+| Provision analysis | Compare retrieved provisions and distinguish possible contradiction, entailment, exception, amendment, and supersession relationships. |
+| Temporal and jurisdictional context | Account for dates, commencement, applicability, and jurisdictional context when analysing legal material; avoid treating text similarity alone as a legal conclusion. |
+
+**Expected outputs:** a local generation service, evidence-aware prompts and context assembly, answer and citation verification logic, structured legal-analysis outputs, and evaluation cases for groundedness and abstention.
+
+**Relevant engineering areas:** Python, FastAPI, Ollama, local LLM inference, prompt engineering, RAG orchestration, structured extraction, source attribution, citation validation, legal NLP, and evaluation of generated answers.
+
+### Shared integration contract
+
+The two tracks meet at a clearly defined retrieval-to-generation boundary. Agree on this contract before building the full pipeline:
+
+- Each indexed chunk should expose a stable `chunk_id`, `document_id`, extracted text, page number or page range, section metadata where available, and any other provenance needed to locate the source.
+- The retrieval interface should accept a query and retrieval settings, then return ranked chunks with their scores and complete provenance metadata.
+- The generation interface should accept the user query and retrieved evidence, and return an answer together with the source chunk IDs used to support it.
+- Citation verification should use the original extracted text and metadata, not model-generated page references alone.
+- Both tracks should use shared document and chunk schemas. Avoid building separate ingestion or indexing paths for individual analysis features.
+
+During parallel development, the retrieval track can expose fixture-based or mock results, while the generation track builds against the agreed response shape. Once both sides are ready, replace the fixtures with the live retrieval API and test the complete workflow.
+
+### End-to-end ownership and collaboration
+
+Neither track is an isolated feature. Retrieval quality affects answer quality, and generation depends on reliable provenance from ingestion. Both contributors should participate in architecture decisions, API integration, test design, debugging, and end-to-end evaluation.
+
+A useful integration test should exercise the full sequence:
+
+1. Upload a text-based legal PDF.
+2. Extract its text while preserving page information.
+3. Chunk the document and store its metadata.
+4. Generate local embeddings and index the chunks.
+5. Retrieve evidence using semantic and keyword search.
+6. Assemble context and generate an answer using the local LLM.
+7. Verify that cited passages and page references match the original extracted text.
+8. Confirm that the system abstains or qualifies its response when the corpus does not support an answer.
+
+For portfolio and placement discussions, contributions should be described according to the components actually implemented, tested, and evaluated. The ownership split communicates the intended engineering responsibilities; it is not a substitute for implementation evidence, benchmark results, or verified end-to-end functionality.
+
+---
+
 ## Current implementation status
 
 The following distinction is important: the target architecture is not a claim that every component is already operational.
