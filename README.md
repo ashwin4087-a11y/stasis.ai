@@ -195,6 +195,20 @@ The following distinction is important: the target architecture is not a claim t
 
 ## Development setup
 
+### Local LLM with Ollama
+
+Install Ollama from [ollama.com](https://ollama.com), then download and run the
+default local model:
+
+```powershell
+ollama pull qwen2.5:3b
+ollama run qwen2.5:3b
+```
+
+The FastAPI backend uses `OLLAMA_BASE_URL`, `OLLAMA_MODEL`, and
+`OLLAMA_TIMEOUT_SECONDS` from `backend/.env`. Model weights are not downloaded
+automatically when the backend starts.
+
 ### Requirements
 
 - Node.js and npm
