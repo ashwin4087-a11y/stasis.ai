@@ -1,4 +1,5 @@
 from pydantic_settings import BaseSettings
+from pydantic import Field
 from typing import List
 
 
@@ -18,6 +19,9 @@ class Settings(BaseSettings):
     # External LLM key and model configuration (kept in environment variables)
     GEMINI_API_KEY: str = ""
     COPILOT_MODEL_NAME: str = "gemini-4-hydrogen"
+    OLLAMA_BASE_URL: str = "http://localhost:11434"
+    OLLAMA_MODEL: str = "qwen2.5:3b"
+    OLLAMA_TIMEOUT_SECONDS: float = Field(default=120.0, gt=0)
     COPILOT_PROMPT_VERSION: str = "v1.0.0"
     DEFAULT_TIMEZONE: str = "Asia/Kolkata"
 

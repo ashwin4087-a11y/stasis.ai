@@ -186,19 +186,38 @@ The following distinction is important: the target architecture is not a claim t
 | SQLAlchemy models and Alembic foundation | Present in the backend |
 | PDF ingestion and page-aware retrieval | Part of the intended backend direction; verify against current running implementation |
 | PostgreSQL + pgvector | Migration/configuration foundation present; a working local database setup is not guaranteed |
-| Local Ollama inference | Not yet verified as integrated |
+| Local Ollama inference | FastAPI generation endpoint implemented; mocked tests pass, live inference not yet verified |
 | Local embedding and reranking | Not yet verified end to end |
 | Complete PDF-to-cited-answer workflow | Not yet verified end to end |
 | Provision comparison and legal relationship analysis | Under development; do not assume production-grade legal reasoning |
 
-**Known local-inference gap:** the checked-in Express server, FastAPI settings, and environment examples still contain Gemini configuration. The current repository therefore does not yet meet the intended no-external-inference-key requirement. The next major engineering milestone is to replace the active inference path with local inference and verify one complete RAG workflow.
+**Local-inference scope:** the FastAPI generation endpoint documented below uses Ollama and does not require a hosted inference key. Existing Gemini configuration and legacy Express Gemini endpoints remain in the repository and have not been removed or migrated. The new endpoint is a prompt-to-text foundation; it does not yet implement RAG, evidence grounding, citations, or frontend integration.
 
 ## Development setup
+
+### Local LLM with Ollama
+
+Ollama provides a local model runtime for the FastAPI generation endpoint. This
+endpoint sends prompts to the configured Ollama instance rather than a hosted
+inference API; the endpoint does not need a Gemini key.
+
+1. Install Ollama from [ollama.com](https://ollama.com) and start the Ollama
+   application/service.
+2. Pull the default model and verify it can run locally:
+
+```powershell
+ollama pull qwen2.5:3b
+ollama run qwen2.5:3b
+```
+
+Keep Ollama running while using the API. Its default API address is
+`http://localhost:11434`. The backend never downloads model weights at startup.
 
 ### Requirements
 
 - Node.js and npm
 - Python 3.11 or newer
+- Ollama for local generation
 - PostgreSQL with pgvector for the planned persistent backend
 - Git
 
@@ -225,10 +244,52 @@ python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
 Copy-Item .env.example .env
+# Configure OLLAMA_BASE_URL, OLLAMA_MODEL, and OLLAMA_TIMEOUT_SECONDS in .env.
 uvicorn app.main:app --reload --port 8000
 ```
 
 Configure `DATABASE_URL` in `backend/.env` for database-backed development. The example connection string is a placeholder; PostgreSQL and the required extension must be installed and configured separately.
+
+The local generation endpoint is:
+
+```text
+POST http://localhost:8000/api/v1/copilot/generate
+Content-Type: application/json
+```
+
+PowerShell example:
+
+```powershell
+$body = @{ prompt = "Explain the difference between an offer and an invitation to offer." } | ConvertTo-Json
+Invoke-RestMethod `
+  -Uri "http://localhost:8000/api/v1/copilot/generate" `
+  -Method Post `
+  -ContentType "application/json" `
+  -Body $body
+```
+
+The response contains the selected model, generated text, and provider:
+
+```json
+{
+  "model": "qwen2.5:3b",
+  "response": "An offer is a clear expression of willingness to contract...",
+  "provider": "ollama"
+}
+```
+
+To select another model, pull it with `ollama pull <model>`, set
+`OLLAMA_MODEL=<model>` in `backend/.env`, and restart FastAPI. Set
+`OLLAMA_BASE_URL` to a different Ollama server address if needed, and set
+`OLLAMA_TIMEOUT_SECONDS` to a positive number suitable for the model and
+hardware.
+
+**Limitations and verification:** this endpoint performs plain prompt
+generation only. It does not retrieve documents, construct RAG context,
+produce or verify citations, or connect the frontend to Ollama. Backend tests
+mock Ollama and do not require model weights. A live local Ollama inference
+test has not been completed; model availability, hardware requirements,
+latency, and generation quality therefore remain environment-dependent.
 
 The health endpoint is available at:
 
@@ -262,13 +323,11 @@ A passing unit test suite or frontend build does not, by itself, establish that 
 
 ## Development priorities
 
-The next milestone is deliberately narrow:
+The next milestones are deliberately narrow:
 
-1. Remove the active dependency on hosted Gemini inference.
-2. Integrate Ollama for local LLM inference.
-3. Integrate local embeddings and establish a persistent document/chunk index.
-4. Complete one end-to-end workflow: upload a text-based PDF, extract and chunk pages, index it, ask a question, retrieve evidence, generate a locally inferred answer, and verify its citations against the source.
-5. Test the workflow with actual local services before expanding the feature set.
+1. Integrate local embeddings and establish a persistent document/chunk index.
+2. Complete one end-to-end workflow: upload a text-based PDF, extract and chunk pages, index it, ask a question, retrieve evidence, generate a locally inferred answer, and verify its citations against the source.
+3. Test the workflow with actual local services before expanding the feature set.
 
 After that workflow is reliable, extend the shared retrieval foundation into structured claim extraction and provision comparison. OCR, multi-agent workflows, knowledge graphs, and distributed workers should remain out of scope until there is a demonstrated need.
 
