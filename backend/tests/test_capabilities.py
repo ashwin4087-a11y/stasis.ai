@@ -1,8 +1,10 @@
 from datetime import date
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from fastapi.testclient import TestClient
 
+from app.api.v1.routes.copilot import get_ollama_service
 from app.core.config import settings
 from app.core.database import get_db
 from app.main import app
@@ -18,6 +20,7 @@ from app.schemas.capabilities import (
     PolicyAuditResult,
     TimeConstraint,
 )
+from app.services.llm_service import LLMGeneration
 from app.services.retrieval import RetrievedPassage
 
 client = TestClient(app)
@@ -178,28 +181,37 @@ def test_copilot_sends_only_selected_evidence_and_verifies_citations(monkeypatch
         ],
     )
 
-    def fake_generate_json(**kwargs):
+    generated_response = CopilotResponse(
+        assumedDateUsed="2025-09-15",
+        abstentionTriggered=False,
+        directStatutorySummary="A Safety Committee is required [DOC-A, Section 1, p. 1].",
+        contextualInference="The stated period begins at notification.",
+        citations=[
+            CopilotCitation(
+                documentId="DOC-A",
+                documentTitle="Untrusted title",
+                section="Section 1",
+                page=1,
+                verbatimQuote="within 60 days of notification",
+                roleInAnswer="States the time limit.",
+            )
+        ],
+        verificationNotice="Review the source; not legal advice.",
+    )
+
+    def fake_generate(prompt, *, system_instruction, output_format):
         nonlocal observed_prompt
-        observed_prompt = kwargs["prompt"]
-        return CopilotResponse(
-            assumedDateUsed="2025-09-15",
-            abstentionTriggered=False,
-            directStatutorySummary="A Safety Committee is required [DOC-A, Section 1, p. 1].",
-            contextualInference="The stated period begins at notification.",
-            citations=[
-                CopilotCitation(
-                    documentId="DOC-A",
-                    documentTitle="Untrusted title",
-                    section="Section 1",
-                    page=1,
-                    verbatimQuote="within 60 days of notification",
-                    roleInAnswer="States the time limit.",
-                )
-            ],
-            verificationNotice="Review the source; not legal advice.",
+        observed_prompt = prompt
+        assert system_instruction == copilot.COPILOT_SYSTEM_PROMPT
+        assert output_format == CopilotResponse.model_json_schema(by_alias=True)
+        return LLMGeneration(
+            model="qwen2.5:3b",
+            response=generated_response.model_dump_json(by_alias=True),
         )
 
-    monkeypatch.setattr(copilot, "generate_json", fake_generate_json)
+    service = Mock()
+    service.generate = AsyncMock(side_effect=fake_generate)
+    app.dependency_overrides[get_ollama_service] = lambda: service
     response = client.post(
         "/api/v1/copilot/",
         json={
@@ -214,6 +226,7 @@ def test_copilot_sends_only_selected_evidence_and_verifies_citations(monkeypatch
     assert response.json()["citations"][0]["verbatimQuote"] == (
         "within 60 days of notification"
     )
+    service.generate.assert_awaited_once()
 
 
 def test_copilot_abstains_without_retrieved_evidence(monkeypatch) -> None:
@@ -221,11 +234,11 @@ def test_copilot_abstains_without_retrieved_evidence(monkeypatch) -> None:
 
     app.dependency_overrides[get_db] = lambda: None
     monkeypatch.setattr(copilot, "search_hybrid", lambda *_args, **_kwargs: [])
-    monkeypatch.setattr(
-        copilot,
-        "generate_json",
-        lambda **_: pytest.fail("Gemini must not run when retrieval returns no evidence."),
+    service = Mock()
+    service.generate = AsyncMock(
+        side_effect=AssertionError("Ollama must not run when retrieval returns no evidence.")
     )
+    app.dependency_overrides[get_ollama_service] = lambda: service
 
     response = client.post(
         "/api/v1/copilot/",
@@ -235,6 +248,51 @@ def test_copilot_abstains_without_retrieved_evidence(monkeypatch) -> None:
     assert response.status_code == 200
     assert response.json()["abstentionTriggered"] is True
     assert response.json()["citations"] == []
+    service.generate.assert_not_awaited()
+
+
+@pytest.mark.parametrize("model_output", ["not JSON", '{"unexpected":"response"}'])
+def test_copilot_rejects_malformed_ollama_output(
+    monkeypatch, model_output: str
+) -> None:
+    from app.services import copilot
+
+    app.dependency_overrides[get_db] = lambda: None
+    monkeypatch.setattr(
+        copilot,
+        "search_hybrid",
+        lambda *_args, **_kwargs: [
+            RetrievedPassage(
+                document_id="DOC-A",
+                document_title="Sample Act",
+                jurisdiction="Central",
+                page_number=1,
+                section_reference="Section 1",
+                content="Every employer shall constitute a Safety Committee.",
+                source_page_text="Every employer shall constitute a Safety Committee.",
+                relevance_score=0.9,
+                publication_date=None,
+                commencement_date=None,
+                effective_from=None,
+                effective_until=None,
+            )
+        ],
+    )
+    service = Mock()
+    service.generate = AsyncMock(
+        return_value=LLMGeneration(model="qwen2.5:3b", response=model_output)
+    )
+    app.dependency_overrides[get_ollama_service] = lambda: service
+
+    response = client.post(
+        "/api/v1/copilot/",
+        json={"query": "What does this document require?"},
+    )
+
+    assert response.status_code == 502
+    assert response.json() == {
+        "detail": "The model returned output that failed validation."
+    }
 
 
 def test_policy_audit_rejects_unknown_obligation_ids(monkeypatch) -> None:

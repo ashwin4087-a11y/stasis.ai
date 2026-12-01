@@ -45,6 +45,35 @@ def test_generate_sends_configured_model_and_returns_response() -> None:
     assert result.response == "A clear proposal."
 
 
+def test_generate_includes_optional_system_instruction_and_json_schema() -> None:
+    output_schema = {"type": "object", "required": ["answer"]}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert json.loads(request.content) == {
+            "model": "qwen2.5:3b",
+            "prompt": "Answer using the evidence.",
+            "stream": False,
+            "system": "Use only the supplied evidence.",
+            "format": output_schema,
+        }
+        return httpx.Response(
+            200,
+            json={"model": "qwen2.5:3b", "response": '{"answer":"supported"}'},
+        )
+
+    service = make_service(handler, OLLAMA_MODEL="qwen2.5:3b")
+
+    result = asyncio.run(
+        service.generate(
+            "Answer using the evidence.",
+            system_instruction="Use only the supplied evidence.",
+            output_format=output_schema,
+        )
+    )
+
+    assert result.response == '{"answer":"supported"}'
+
+
 @pytest.mark.parametrize(
     ("exception_type", "error_type"),
     [

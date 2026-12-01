@@ -1,12 +1,14 @@
 import json
 from datetime import date
 
+from pydantic import ValidationError
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
-from app.core.prompts import COPILOT_SYSTEM_PROMPT
 from app.core.errors import ModelOutputError
+from app.core.prompts import COPILOT_SYSTEM_PROMPT
 from app.schemas.capabilities import CopilotRequest, CopilotResponse
-from app.services.gemini import generate_json
+from app.services.llm_service import OllamaLLMService
 from app.services.retrieval import RetrievedPassage, search_hybrid
 from app.services.source_verification import find_verbatim_source_match
 
@@ -29,9 +31,13 @@ def _source_payload(item: RetrievedPassage) -> dict[str, object]:
     }
 
 
-def answer_copilot(request: CopilotRequest, db: Session) -> CopilotResponse:
+async def answer_copilot(
+    request: CopilotRequest, db: Session, service: OllamaLLMService
+) -> CopilotResponse:
     assumed_date = date.fromisoformat(request.assumed_date)
-    selected = search_hybrid(db, request.query, as_of_date=assumed_date)
+    selected = await run_in_threadpool(
+        search_hybrid, db, request.query, as_of_date=assumed_date
+    )
     if not selected:
         return CopilotResponse(
             assumedDateUsed=request.assumed_date,
@@ -58,11 +64,18 @@ def answer_copilot(request: CopilotRequest, db: Session) -> CopilotResponse:
         f"{json.dumps(request.conversation_history, ensure_ascii=False)}\n"
         f"USER QUESTION:\n{request.query}"
     )
-    response = generate_json(
+    generation = await service.generate(
         prompt=prompt,
         system_instruction=COPILOT_SYSTEM_PROMPT,
-        response_model=CopilotResponse,
+        output_format=CopilotResponse.model_json_schema(by_alias=True),
     )
+    try:
+        response = CopilotResponse.model_validate_json(generation.response)
+    except ValidationError as exc:
+        raise ModelOutputError(
+            "Ollama returned invalid structured output."
+        ) from exc
+
     source_by_key: dict[
         tuple[str, str, int], list[RetrievedPassage]
     ] = {}

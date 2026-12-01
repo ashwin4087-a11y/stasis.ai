@@ -43,13 +43,23 @@ class OllamaLLMService:
         self._config = config
         self._transport = transport
 
-    async def generate(self, prompt: str) -> LLMGeneration:
+    async def generate(
+        self,
+        prompt: str,
+        *,
+        system_instruction: str | None = None,
+        output_format: str | dict[str, object] | None = None,
+    ) -> LLMGeneration:
         url = f"{self._config.OLLAMA_BASE_URL.rstrip('/')}/api/generate"
-        request_body = {
+        request_body: dict[str, object] = {
             "model": self._config.OLLAMA_MODEL,
             "prompt": prompt,
             "stream": False,
         }
+        if system_instruction is not None:
+            request_body["system"] = system_instruction
+        if output_format is not None:
+            request_body["format"] = output_format
 
         try:
             async with httpx.AsyncClient(

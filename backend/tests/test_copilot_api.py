@@ -4,6 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.api.v1.routes.copilot import get_ollama_service
+from app.core.database import get_db
 from app.main import app
 from app.services.llm_service import (
     LLMGeneration,
@@ -109,6 +110,73 @@ def test_generate_endpoint_sanitizes_ollama_errors(
     response = test_client.post(
         "/api/v1/copilot/generate",
         json={"prompt": "Explain the meaning of an offer."},
+    )
+
+    assert response.status_code == status_code
+    assert response.json() == {"detail": detail}
+    assert "private" not in response.text
+
+
+@pytest.mark.parametrize(
+    ("error", "status_code", "detail"),
+    [
+        (
+            OllamaUnavailableError("private connection details"),
+            503,
+            "Local model service is unavailable.",
+        ),
+        (
+            OllamaTimeoutError("private timeout details"),
+            504,
+            "Local model inference timed out.",
+        ),
+        (
+            OllamaProviderError("private provider details"),
+            502,
+            "Local model inference failed.",
+        ),
+        (
+            OllamaResponseError("private response details"),
+            502,
+            "Local model inference failed.",
+        ),
+    ],
+)
+def test_rag_copilot_sanitizes_ollama_errors(
+    client, monkeypatch, error: Exception, status_code: int, detail: str
+) -> None:
+    from datetime import date
+
+    from app.services import copilot
+    from app.services.retrieval import RetrievedPassage
+
+    test_client, service = client
+    app.dependency_overrides[get_db] = lambda: None
+    monkeypatch.setattr(
+        copilot,
+        "search_hybrid",
+        lambda *_args, **_kwargs: [
+            RetrievedPassage(
+                document_id="DOC-A",
+                document_title="Sample Act",
+                jurisdiction="Central",
+                page_number=1,
+                section_reference="Section 1",
+                content="Every employer shall constitute a Safety Committee.",
+                source_page_text="Every employer shall constitute a Safety Committee.",
+                relevance_score=0.9,
+                publication_date=date(2020, 1, 1),
+                commencement_date=date(2020, 2, 1),
+                effective_from=date(2020, 2, 1),
+                effective_until=None,
+            )
+        ],
+    )
+    service.generate.side_effect = error
+
+    response = test_client.post(
+        "/api/v1/copilot/",
+        json={"query": "What does the source require?"},
     )
 
     assert response.status_code == status_code
