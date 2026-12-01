@@ -5,7 +5,13 @@ from fastapi.testclient import TestClient
 
 from app.api.v1.routes.copilot import get_ollama_service
 from app.main import app
-from app.services.llm_service import LLMGeneration
+from app.services.llm_service import (
+    LLMGeneration,
+    OllamaProviderError,
+    OllamaResponseError,
+    OllamaTimeoutError,
+    OllamaUnavailableError,
+)
 
 
 @pytest.fixture
@@ -58,3 +64,44 @@ def test_generate_endpoint_rejects_invalid_requests(client, payload) -> None:
 
     assert response.status_code == 422
     service.generate.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("error", "status_code", "detail"),
+    [
+        (
+            OllamaUnavailableError("private connection details"),
+            503,
+            "Local model service is unavailable.",
+        ),
+        (
+            OllamaTimeoutError("private timeout details"),
+            504,
+            "Local model inference timed out.",
+        ),
+        (
+            OllamaProviderError("private provider details"),
+            502,
+            "Local model inference failed.",
+        ),
+        (
+            OllamaResponseError("private response details"),
+            502,
+            "Local model inference failed.",
+        ),
+    ],
+)
+def test_generate_endpoint_sanitizes_ollama_errors(
+    client, error: Exception, status_code: int, detail: str
+) -> None:
+    test_client, service = client
+    service.generate.side_effect = error
+
+    response = test_client.post(
+        "/api/v1/copilot/generate",
+        json={"prompt": "Explain the meaning of an offer."},
+    )
+
+    assert response.status_code == status_code
+    assert response.json() == {"detail": detail}
+    assert "private" not in response.text
