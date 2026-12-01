@@ -1,6 +1,16 @@
+import logging
+from collections.abc import Generator
+from functools import lru_cache
+
 from sqlalchemy import create_engine, text
-from sqlalchemy.orm import sessionmaker, DeclarativeBase
+from sqlalchemy.engine import Engine
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
+
 from app.core.config import settings
+from app.core.errors import BackendConfigurationError
+
+logger = logging.getLogger(__name__)
 
 
 class Base(DeclarativeBase):
@@ -8,18 +18,21 @@ class Base(DeclarativeBase):
     pass
 
 
-engine = create_engine(
-    settings.DATABASE_URL,
-    pool_pre_ping=True,
-    future=True,
-)
-
-SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+@lru_cache(maxsize=1)
+def get_engine() -> Engine:
+    if not settings.DATABASE_URL:
+        raise BackendConfigurationError("DATABASE_URL is not configured.")
+    return create_engine(settings.DATABASE_URL, pool_pre_ping=True, future=True)
 
 
-def get_db():
+@lru_cache(maxsize=1)
+def get_session_factory():
+    return sessionmaker(autocommit=False, autoflush=False, bind=get_engine())
+
+
+def get_db() -> Generator[Session, None, None]:
     """FastAPI dependency providing a transactional database session."""
-    db = SessionLocal()
+    db = get_session_factory()()
     try:
         yield db
     finally:
@@ -28,9 +41,23 @@ def get_db():
 
 def verify_postgres_connection() -> dict:
     """Verifies PostgreSQL connectivity and pgvector extension readiness."""
+    if not settings.DATABASE_URL:
+        return {"connected": False, "error": "DATABASE_URL is not configured."}
     try:
-        with engine.connect() as conn:
+        with get_engine().connect() as conn:
             version = conn.execute(text("SELECT version();")).scalar()
-            return {"connected": True, "postgres_version": version}
-    except Exception as exc:
-        return {"connected": False, "error": str(exc)}
+            vector_available = bool(
+                conn.execute(
+                    text(
+                        "SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'vector')"
+                    )
+                ).scalar()
+            )
+            return {
+                "connected": True,
+                "postgres_version": version,
+                "vector_extension_available": vector_available,
+            }
+    except (SQLAlchemyError, BackendConfigurationError):
+        logger.exception("PostgreSQL connection probe failed.")
+        return {"connected": False, "error": "PostgreSQL connection failed."}

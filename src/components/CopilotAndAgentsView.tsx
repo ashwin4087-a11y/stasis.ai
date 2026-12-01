@@ -9,18 +9,13 @@ import {
   getDocumentVersionById,
 } from './shared/WorkspaceStates';
 import { WarningCircle, CheckCircle } from '@phosphor-icons/react';
+import {
+  CopilotCitation,
+  stasisApi,
+} from '../lib/api';
 
 interface CopilotAndAgentsViewProps {
   documents: LegalDocument[];
-}
-
-interface CopilotCitation {
-  documentId: string;
-  documentTitle: string;
-  section: string;
-  page: number;
-  verbatimQuote: string;
-  roleInAnswer: string;
 }
 
 interface CopilotExchange {
@@ -120,11 +115,12 @@ export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
   const [isRunningAgents, setIsRunningAgents] = useState<boolean>(false);
   const [agentError, setAgentError] = useState<string | null>(null);
   const [humanGateDecision, setHumanGateDecision] = useState<
-    | 'Pending Human Gate'
-    | 'Approved & Exported to Findings'
-    | 'Rejected by Reviewer'
-  >('Pending Human Gate');
+    | 'Pending review'
+    | 'Marked reviewed'
+    | 'Rejected draft'
+  >('Pending review');
   const [agentTrace, setAgentTrace] = useState<{
+    executionMode: 'single_model_call' | 'illustrative_sample';
     researchAgent: {
       toolCalled: string;
       retrievedProvisions: {
@@ -159,9 +155,9 @@ export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
       recommendedHumanAction: string;
     };
   }>({
+    executionMode: 'illustrative_sample',
     researchAgent: {
-      toolCalled:
-        'hybrid_retrieve_provisions(query="standing orders threshold workers Tamil Nadu Central", rrf_k=60)',
+      toolCalled: 'Illustrative sample; no retrieval tool was executed.',
       retrievedProvisions: [
         {
           docId: 'DOC-006',
@@ -180,8 +176,7 @@ export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
       ],
     },
     extractionAgent: {
-      toolCalled:
-        'extract_pydantic_claims(provisions=["PROV-006-28", "PROV-007-04"])',
+      toolCalled: 'Illustrative sample; no extraction tool was executed.',
       structuredClaimsCount: 2,
       keyParametersExtracted: [
         'DOC-006 v1.0 Sec 28(1) p.21: threshold=300 workers, window=6 months, modality=mandatory, jurisdiction=Central',
@@ -189,8 +184,7 @@ export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
       ],
     },
     comparisonAgent: {
-      toolCalled:
-        'evaluate_three_layer_matrix(claimA="CLM-104", claimB="CLM-105")',
+      toolCalled: 'Illustrative sample; no comparison tool was executed.',
       semanticClassification:
         'Contradiction (300 workers / 6 months vs 100 workers / 90 days)',
       legalRelationship:
@@ -200,16 +194,15 @@ export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
       proposedFindingLabel: 'Possible contradiction; legal context required',
     },
     verificationAgent: {
-      toolCalled:
-        'verify_verbatim_provenance_and_dates(citations=2, strict=true)',
-      verbatimCheckPassed: true,
-      temporalCommencementChecked: true,
+      toolCalled: 'Illustrative sample; no verification tool was executed.',
+      verbatimCheckPassed: false,
+      temporalCommencementChecked: false,
       vetoExercised: false,
       auditNote:
-        'Independent Verification Agent confirmed exact character match on DOC-006 p.21 and DOC-007 p.5. No veto triggered.',
+        'Illustrative sample only. No independent quotation or date verification was performed.',
     },
     reportingAgent: {
-      toolCalled: 'assemble_evidence_report(require_human_approval=true)',
+      toolCalled: 'Illustrative sample; no reporting tool was executed.',
       executiveSummary:
         'Establishments in Tamil Nadu employing between 100 and 299 workers are outside the Central 300 worker floor in Section 28(1) of DOC-006, but are covered under Tamil Nadu Rule 4(1) (DOC-007) within a 90 day window unless covered by the IT/ITeS G.O. Ms. 78 exemption.',
       recommendedHumanAction:
@@ -229,52 +222,23 @@ export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
     setQueryError(null);
 
     try {
-      const corpusContext = documents.map((d) => ({
-        id: d.id,
-        title: d.title,
-        type: d.type,
-        version: d.version,
-        jurisdiction: d.jurisdiction,
-        publicationDate: d.publicationDate,
-        commencementDate: d.commencementDate,
-        provisions: d.provisions.map((p) => ({
-          section: p.section,
-          title: p.title,
-          page: p.page,
-          text: p.text,
-          proviso: p.proviso,
-          effectiveFrom: p.effectiveFrom,
-          effectiveUntil: p.effectiveUntil,
-        })),
-      }));
-
-      const response = await fetch('/api/stasis/copilot', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          query: q,
-          assumedDate,
-          corpusContext,
-          conversationHistory: exchanges.slice(-2).map((e) => ({
-            question: e.question,
-            directStatutorySummary: e.directStatutorySummary,
-          })),
-        }),
-      });
-
-      const data = await response.json();
-      if (!response.ok) {
-        throw new Error(data.error || 'Copilot request failed');
-      }
+      const data = await stasisApi.askCopilot(
+        q,
+        assumedDate,
+        exchanges.slice(-2).map((exchange) => ({
+          question: exchange.question,
+          directStatutorySummary: exchange.directStatutorySummary,
+        }))
+      );
 
       const newExchange: CopilotExchange = {
         id: `EX-0${exchanges.length + 1}`,
         question: q,
-        assumedDateUsed: data.assumedDateUsed || assumedDate,
-        abstentionTriggered: Boolean(data.abstentionTriggered),
+        assumedDateUsed: data.assumedDateUsed,
+        abstentionTriggered: data.abstentionTriggered,
         directStatutorySummary: data.directStatutorySummary,
         contextualInference: data.contextualInference,
-        citations: data.citations || [],
+        citations: data.citations,
         verificationNotice: data.verificationNotice,
       };
 
@@ -303,33 +267,10 @@ export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
     }
     setIsRunningAgents(true);
     setAgentError(null);
-    setHumanGateDecision('Pending Human Gate');
+    setHumanGateDecision('Pending review');
 
     try {
-      const corpus = documents.map((d) => ({
-        id: d.id,
-        title: d.title,
-        version: d.version,
-        jurisdiction: d.jurisdiction,
-        publicationDate: d.publicationDate,
-        commencementDate: d.commencementDate,
-        provisions: d.provisions,
-      }));
-
-      const response = await fetch('/api/stasis/agent-workflow', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          researchObjective: agentObjective,
-          corpus,
-        }),
-      });
-
-      const data = await response.json();
-      if (!response.ok) {
-        throw new Error(data.error || 'Agent workflow failed');
-      }
-
+      const data = await stasisApi.runWorkflow(agentObjective, assumedDate);
       setAgentTrace(data);
     } catch (err: any) {
       setAgentError(
@@ -347,11 +288,10 @@ export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
       <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 pb-6 border-b border-[var(--border-subtle)]">
         <div>
           <div className="caption-3 font-mono text-[var(--text-metadata)] mb-1">
-            CAPABILITIES 04 & 07 · GROUNDED LEGAL RESEARCH COPILOT & CONTROLLED
-            MULTI AGENT WORKFLOWS
+            CAPABILITIES 04 & 07 · GROUNDED RESEARCH & SINGLE-CALL STAGED ANALYSIS
           </div>
           <h1 className="heading-4 text-[var(--text-primary)]">
-            Corpus grounded research copilot and 5 stage agentic pipeline.
+            Corpus-grounded research and staged legal analysis.
           </h1>
         </div>
 
@@ -376,7 +316,7 @@ export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
                 : 'text-[var(--text-secondary)] hover:bg-[var(--surface-card-inset)]'
             }`}
           >
-            07. Controlled agentic workflows
+            07. Staged analysis (single model call)
           </button>
         </div>
       </div>
@@ -666,21 +606,20 @@ export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
                 <div className="flex flex-col md:flex-row md:items-center justify-between gap-2">
                   <div>
                     <div className="caption-3 font-mono text-[var(--action-primary)]">
-                      07. CONTROLLED AGENTIC LEGAL WORKFLOW · TYPED TOOLS +
-                      INDEPENDENT VERIFICATION VETO + HUMAN GATE
+                      07. STAGED ANALYSIS · SINGLE MODEL CALL
                     </div>
                     <h2 className="title-1 text-[var(--text-primary)] mt-1">
-                      Execute 5 agent legal research and verification pipeline
+                      Generate a staged legal-analysis draft
                     </h2>
                   </div>
                   <span className="caption-3 font-mono text-[var(--text-metadata)]">
-                    Step limit: 5 · Verification agent independent veto enabled
+                    Gemini produces one structured response; no autonomous agents or tools run.
                   </span>
                 </div>
 
                 <div className="flex flex-col sm:flex-row gap-3">
                   <label htmlFor="agent-objective-input" className="sr-only">
-                    Agent research objective
+                    Research objective
                   </label>
                   <input
                     id="agent-objective-input"
@@ -695,8 +634,8 @@ export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
                     className="button-sm py-2 px-3 text-[var(--text-primary)] bg-[var(--action-primary)] hover:opacity-90 disabled:opacity-50 rounded-lg active:scale-[0.98] transition-[transform,opacity] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     {isRunningAgents
-                      ? 'Running 5 stage agent workflow...'
-                      : 'Run controlled agent workflow'}
+                      ? 'Generating analysis...'
+                      : 'Generate staged analysis'}
                   </button>
                 </div>
                 {agentError && (
@@ -710,12 +649,17 @@ export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
                 )}
               </form>
 
-              {/* 5 Agent Stages Grid */}
+              <p className="caption-2 text-[var(--text-secondary)]">
+                {agentTrace.executionMode === 'illustrative_sample'
+                  ? 'The content below is illustrative frontend sample state, not a backend result.'
+                  : 'This is a single-call model draft. Source verification, temporal validation, tool execution, and approval persistence are not implemented in this workflow.'}
+              </p>
+
+              {/* Staged model summary */}
               <div className="grid grid-cols-1 md:grid-cols-5 gap-4">
-                {/* Stage 1: Research Agent */}
                 <div className="p-6 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-3xl space-y-3">
                   <div className="caption-3 font-mono text-[var(--text-metadata)]">
-                    01. RESEARCH AGENT
+                    01. SELECTED EVIDENCE
                   </div>
                   <div className="caption-4 font-mono text-[var(--text-muted)] break-all">
                     Tool: {agentTrace.researchAgent.toolCalled}
@@ -743,10 +687,9 @@ export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
                   </div>
                 </div>
 
-                {/* Stage 2: Extraction Agent */}
                 <div className="p-6 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-3xl space-y-3">
                   <div className="caption-3 font-mono text-[var(--text-metadata)]">
-                    02. EXTRACTION AGENT
+                    02. EXTRACTION SUMMARY
                   </div>
                   <div className="caption-4 font-mono text-[var(--text-muted)] break-all">
                     Tool: {agentTrace.extractionAgent.toolCalled}
@@ -769,10 +712,9 @@ export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
                   </ul>
                 </div>
 
-                {/* Stage 3: Comparison Agent */}
                 <div className="p-6 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-3xl space-y-3">
                   <div className="caption-3 font-mono text-[var(--text-metadata)]">
-                    03. COMPARISON AGENT
+                    03. COMPARISON SUMMARY
                   </div>
                   <div className="caption-4 font-mono text-[var(--text-muted)] break-all">
                     Tool: {agentTrace.comparisonAgent.toolCalled}
@@ -796,10 +738,9 @@ export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
                   </div>
                 </div>
 
-                {/* Stage 4: Verification Agent */}
                 <div className="p-6 bg-[var(--surface-card-elevated)] border border-[var(--border-sand)]/30 rounded-3xl space-y-3">
                   <div className="caption-3 font-mono text-[var(--text-secondary)]">
-                    04. VERIFICATION AGENT
+                    04. VERIFICATION STATUS
                   </div>
                   <div className="caption-4 font-mono text-[var(--text-secondary)]/80 break-all">
                     Tool: {agentTrace.verificationAgent.toolCalled}
@@ -829,11 +770,10 @@ export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
                   </p>
                 </div>
 
-                {/* Stage 5: Reporting Agent + Mandatory Human Gate */}
                 <div className="p-6 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-3xl space-y-3 flex flex-col justify-between">
                   <div className="space-y-2">
                     <div className="caption-3 font-mono text-[var(--text-metadata)]">
-                      05. REPORTING AGENT
+                      05. REPORT DRAFT
                     </div>
                     <div className="caption-4 font-mono text-[var(--text-muted)] break-all">
                       Tool: {agentTrace.reportingAgent.toolCalled}
@@ -845,7 +785,7 @@ export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
 
                   <div className="pt-3 border-t border-[var(--border-subtle)] space-y-2">
                     <div className="caption-4 font-mono text-[var(--text-secondary)]">
-                      Gate status:{' '}
+                      Local review state:{' '}
                       <strong className="text-[var(--text-metadata)]">
                         {humanGateDecision}
                       </strong>
@@ -854,22 +794,20 @@ export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
                       <button
                         type="button"
                         onClick={() =>
-                          setHumanGateDecision(
-                            'Approved & Exported to Findings'
-                          )
+                          setHumanGateDecision('Marked reviewed')
                         }
                         className="flex-1 button-xsm py-2 px-3 text-[var(--text-primary)] bg-[var(--surface-card-elevated)] hover:opacity-90 border border-[var(--border-sand)]/30 rounded-lg active:scale-[0.98] transition-[transform,opacity] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer"
                       >
-                        Approve
+                        Mark reviewed
                       </button>
                       <button
                         type="button"
                         onClick={() =>
-                          setHumanGateDecision('Rejected by Reviewer')
+                          setHumanGateDecision('Rejected draft')
                         }
                         className="button-xsm py-2 px-3 text-[var(--text-secondary)] bg-[var(--surface-card-inset)] border border-[var(--border-subtle)] rounded-lg active:scale-[0.98] transition-[transform,opacity] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer"
                       >
-                        Veto
+                        Reject draft
                       </button>
                     </div>
                   </div>

@@ -1,30 +1,22 @@
 from fastapi import APIRouter
+from fastapi import HTTPException
 
 router = APIRouter()
 
 
 @router.post("/jobs")
 async def create_analysis_job() -> dict:
-    """Create a PostgreSQL-backed asynchronous analysis job (no Redis/Celery needed in Horizon 1)."""
-    return {
-        "job_id": "JOB-2025-001",
-        "status": "queued",
-        "queue_backend": "postgresql_analysis_jobs",
-    }
+    """Analysis jobs are unavailable until a real worker and persistence layer exist."""
+    raise HTTPException(
+        status_code=501,
+        detail="Persistent asynchronous analysis jobs are not implemented.",
+    )
 
 
 @router.get("/jobs/{job_id}")
 async def get_analysis_job(job_id: str) -> dict:
-    """Poll status and stage trace of a background analysis job."""
-    return {
-        "job_id": job_id,
-        "status": "completed",
-        "stages_completed": [
-            "ingestion",
-            "extraction",
-            "retrieval",
-            "reasoning",
-            "verification",
-            "temporal",
-        ],
-    }
+    """Job polling is unavailable until analysis jobs are persisted."""
+    raise HTTPException(
+        status_code=501,
+        detail="Persistent asynchronous analysis jobs are not implemented.",
+    )

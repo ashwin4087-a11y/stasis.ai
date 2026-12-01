@@ -118,7 +118,10 @@ export default function App() {
   };
 
   const handleAddDocument = (newDoc: LegalDocument) => {
-    setDocuments((prev) => [newDoc, ...prev]);
+    setDocuments((prev) => [
+      newDoc,
+      ...prev.filter((document) => document.id !== newDoc.id),
+    ]);
   };
 
   const handleUpdateObligationsWithAudit = (

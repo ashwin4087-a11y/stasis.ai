@@ -25,6 +25,14 @@ function getGenAIClient() {
   });
 }
 
+function getGeminiModelName() {
+  const modelName = process.env.GEMINI_MODEL_NAME;
+  if (!modelName) {
+    throw new Error('GEMINI_MODEL_NAME environment variable is not configured.');
+  }
+  return modelName;
+}
+
 async function startServer() {
   const app = express();
   const PORT = 3000;
@@ -36,6 +44,7 @@ async function startServer() {
     try {
       const { query, assumedDate, corpusContext, conversationHistory } = req.body;
       const ai = getGenAIClient();
+      const modelName = getGeminiModelName();
 
       const systemInstruction = `You are the STASIS.ai Legal Research Copilot for Indian Labour & Employment Law.
 You MUST strictly adhere to the STASIS Grounded-Answer Contract:
@@ -60,7 +69,7 @@ USER QUESTION:
 ${query}`;
 
       const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
+        model: modelName,
         contents: prompt,
         config: {
           systemInstruction,
@@ -116,9 +125,10 @@ ${query}`;
     try {
       const { documentTitle, section, page, rawText, jurisdiction } = req.body;
       const ai = getGenAIClient();
+      const modelName = getGeminiModelName();
 
       const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
+        model: modelName,
         contents: `Extract a structured legal claim from the following untrusted legal provision text.
 Note: The verbatim quote MUST be an exact substring of the input text. Distinguish modality carefully: mandatory ("shall"), prohibited ("shall not"), permitted ("may"), or conditional.
 
@@ -197,10 +207,11 @@ Text: ${rawText}
       });
 
       const extracted = JSON.parse((response.text ?? '{}').trim());
-      // Deterministic verbatim check on server
+      // Verify the quote against the provided source after normalizing whitespace.
       const normalizedRaw = String(rawText || '').replace(/\s+/g, ' ').trim();
       const normalizedQuote = String(extracted.verbatimQuote || '').replace(/\s+/g, ' ').trim();
-      const verbatimVerified = normalizedRaw.includes(normalizedQuote) || normalizedQuote.length > 15;
+      const verbatimVerified =
+        normalizedQuote.length > 0 && normalizedRaw.includes(normalizedQuote);
 
       res.json({
         ...extracted,
@@ -217,9 +228,10 @@ Text: ${rawText}
     try {
       const { policyText, obligations } = req.body;
       const ai = getGenAIClient();
+      const modelName = getGeminiModelName();
 
       const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
+        model: modelName,
         contents: `Compare the user-uploaded internal company policy excerpt against the statutory Indian labour law obligations below.
 CRITICAL RULE: Policy-versus-law gap analysis can create false reassurance. NEVER output the word "Compliant". Use ONLY one of these three statuses for each obligation:
 - "Potential Gap Identified"
@@ -274,9 +286,10 @@ ${policyText}
     try {
       const { researchObjective, corpus } = req.body;
       const ai = getGenAIClient();
+      const modelName = getGeminiModelName();
 
       const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
+        model: modelName,
         contents: `Execute the 5-stage STASIS Controlled Agentic Legal Workflow on the provided Indian labour law corpus for the objective below.
 Remember STASIS Agent Design Rules:
 - Agents act through controlled tools with typed inputs/outputs.

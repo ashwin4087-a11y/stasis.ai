@@ -13,6 +13,7 @@ import {
   getDocumentVersionById,
 } from './shared/WorkspaceStates';
 import { WarningCircle } from '@phosphor-icons/react';
+import { stasisApi } from '../lib/api';
 
 interface RegulatoryTemporalObligationsViewProps {
   regulatoryChanges: RegulatoryChangeEvent[];
@@ -90,28 +91,8 @@ export const RegulatoryTemporalObligationsView: React.FC<
     setIsAuditing(true);
     setAuditError(null);
     try {
-      const response = await fetch('/api/stasis/policy-audit', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          policyText: companyPolicyText,
-          obligations: obligations.map((o) => ({
-            obligationId: o.id,
-            title: o.title,
-            applicabilityThreshold: o.applicabilityThreshold,
-            deadline: o.deadline,
-            sourceSection: o.sourceSection,
-            verbatimText: o.verbatimText,
-          })),
-        }),
-      });
-      const data = await response.json();
-      if (!response.ok) {
-        throw new Error(data.error || 'Policy gap analysis failed');
-      }
-      if (Array.isArray(data.results)) {
-        onUpdateObligationsWithAudit(data.results);
-      }
+      const data = await stasisApi.auditPolicy(companyPolicyText, obligations);
+      onUpdateObligationsWithAudit(data.results);
     } catch (err: any) {
       setAuditError(
         err.message ||

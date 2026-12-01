@@ -1,17 +1,17 @@
 export interface LegalDocument {
   id: string;
   title: string;
-  type: 'Act' | 'Rule' | 'Notification' | 'Amendment' | 'Circular' | 'Gazette';
-  jurisdiction: 'Central' | 'Tamil Nadu' | 'Maharashtra' | 'Karnataka';
+  type: string;
+  jurisdiction: string;
   authority: string;
-  publicationDate: string;
-  commencementDate: string;
-  effectivePeriod: string; // e.g., "[2020-08-01, ∞)"
+  publicationDate: string | null;
+  commencementDate: string | null;
+  effectivePeriod: string | null;
   version: string;
   checksum: string;
   pageCount: number;
-  language: 'English' | 'Tamil' | 'Hindi';
-  ocrMethod: 'Native Text' | 'PaddleOCR (Scanned Gazette)';
+  language: string;
+  ocrMethod: string;
   provisions: Provision[];
 }
 
@@ -27,7 +27,7 @@ export interface Provision {
   explanation?: string;
   effectiveFrom: string;
   effectiveUntil: string | null;
-  status: 'In Force' | 'Amended' | 'Not Yet In Force' | 'Superseded';
+  status: 'In Force' | 'Amended' | 'Not Yet In Force' | 'Superseded' | 'Unknown';
 }
 
 export interface LegalClaim {

@@ -1,4 +1,6 @@
 from fastapi.testclient import TestClient
+
+from app.core.database import get_db
 from app.main import app
 
 client = TestClient(app)
@@ -19,3 +21,24 @@ def test_v1_health_endpoint() -> None:
     assert payload["api_version"] == "v1"
     assert "ingestion" in payload["services"]
     assert "temporal" in payload["services"]
+
+
+def test_unimplemented_persistence_routes_do_not_return_success_shaped_placeholders() -> None:
+    assert client.get("/api/v1/claims/").status_code == 501
+    assert client.get("/api/v1/findings/").status_code == 501
+    assert client.post("/api/v1/analysis/jobs").status_code == 501
+    assert client.get("/api/v1/analysis/jobs/unknown").status_code == 501
+
+
+def test_document_chunk_route_returns_not_found_for_unknown_document() -> None:
+    class EmptyDatabase:
+        def get(self, _model, _document_id):
+            return None
+
+    app.dependency_overrides[get_db] = lambda: EmptyDatabase()
+    try:
+        response = client.get("/api/v1/documents/unknown/chunks")
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 404

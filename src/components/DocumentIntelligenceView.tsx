@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { LegalDocument, LegalClaim } from '../types/stasis';
 import {
   MagnifyingGlass,
@@ -14,6 +14,7 @@ import {
   WorkspaceEmptyState,
   WorkspaceErrorState,
 } from './shared/WorkspaceStates';
+import { stasisApi, toLegalDocument } from '../lib/api';
 
 interface DocumentIntelligenceViewProps {
   documents: LegalDocument[];
@@ -47,6 +48,21 @@ export const DocumentIntelligenceView: React.FC<
   const [uploadSuccessBanner, setUploadSuccessBanner] = useState<string | null>(
     null
   );
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [isUploading, setIsUploading] = useState<boolean>(false);
+  const [isLoadingStoredDocuments, setIsLoadingStoredDocuments] =
+    useState<boolean>(false);
+  const [storedDocumentsError, setStoredDocumentsError] = useState<
+    string | null
+  >(null);
+  const chunkLoadRequest = useRef(0);
+  const [uploadJurisdiction, setUploadJurisdiction] = useState<string>('');
+  const [uploadPublicationDate, setUploadPublicationDate] =
+    useState<string>('');
+  const [uploadCommencementDate, setUploadCommencementDate] =
+    useState<string>('');
+  const [uploadEffectiveFrom, setUploadEffectiveFrom] = useState<string>('');
+  const [uploadEffectiveUntil, setUploadEffectiveUntil] = useState<string>('');
 
   const selectedDoc =
     documents.find((d) => d.id === selectedDocId) || documents[0];
@@ -66,45 +82,88 @@ export const DocumentIntelligenceView: React.FC<
     );
   });
 
-  const handleIngestSampleInstrument = () => {
-    const newId = `DOC-00${documents.length + 1}`;
-    const newDoc: LegalDocument = {
-      id: newId,
-      title:
-        'Occupational Safety, Health and Working Conditions Code, 2020 (Act No. 37 of 2020)',
-      type: 'Act',
-      jurisdiction: 'Central',
-      authority:
-        'Ministry of Law and Justice / Ministry of Labour and Employment',
-      publicationDate: '2020-09-29',
-      commencementDate: '2025-04-01',
-      effectivePeriod: '[2025-04-01, ∞)',
-      version: 'v1.0 (Principal Act)',
-      checksum: 'sha256:c4ca4238a0b923820dcc509a6f75849b',
-      pageCount: 73,
-      language: 'English',
-      ocrMethod: 'Native Text',
-      provisions: [
-        {
-          id: `PROV-${newId}-22`,
-          docId: newId,
-          section: 'Section 22(1)',
-          title: 'Safety Committee and Safety Officers',
-          page: 19,
-          text: 'Every employer of an industrial establishment in which two hundred and fifty or more workers are ordinarily employed shall constitute a Safety Committee consisting of representatives of employers and workers within 60 days of notification.',
-          proviso:
-            'Provided that in respect of mines or port authorities where a statutory safety board is already operational, the appropriate Government may grant conditional exemption.',
-          effectiveFrom: '2025-04-01',
+  const handleUploadPdf = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+
+    setIsUploading(true);
+    setUploadError(null);
+    setUploadSuccessBanner(null);
+    try {
+      const stored = await stasisApi.uploadDocument(file, {
+        jurisdiction: uploadJurisdiction,
+        publicationDate: uploadPublicationDate,
+        commencementDate: uploadCommencementDate,
+        effectiveFrom: uploadEffectiveFrom,
+        effectiveUntil: uploadEffectiveUntil,
+      });
+      onAddDocument(toLegalDocument(stored));
+      setSelectedDocId(stored.id);
+      setUploadSuccessBanner(
+        `Indexed ${stored.title}: ${stored.page_count} pages and ${stored.chunks?.length || 0} text chunks.`
+      );
+    } catch (error) {
+      setUploadError(
+        error instanceof Error ? error.message : 'PDF upload failed.'
+      );
+    } finally {
+      setIsUploading(false);
+    }
+  };
+
+  const handleReloadIndexedDocuments = async () => {
+    setIsLoadingStoredDocuments(true);
+    setStoredDocumentsError(null);
+    try {
+      const response = await stasisApi.listDocuments();
+      response.items.forEach((document) =>
+        onAddDocument(toLegalDocument(document))
+      );
+    } catch (error) {
+      setStoredDocumentsError(
+        error instanceof Error
+          ? error.message
+          : 'Could not load indexed documents.'
+      );
+    } finally {
+      setIsLoadingStoredDocuments(false);
+    }
+  };
+
+  const handleSelectDocument = async (document: LegalDocument) => {
+    const requestId = ++chunkLoadRequest.current;
+    setSelectedDocId(document.id);
+    if (document.type !== 'Uploaded PDF' || document.provisions.length > 0) {
+      return;
+    }
+
+    setStoredDocumentsError(null);
+    try {
+      const { items } = await stasisApi.getDocumentChunks(document.id);
+      if (requestId !== chunkLoadRequest.current) return;
+      onAddDocument({
+        ...document,
+        provisions: items.map((chunk) => ({
+          id: chunk.id,
+          docId: document.id,
+          section: chunk.section_reference || 'Unlabeled page',
+          title: chunk.section_reference || 'Extracted passage',
+          page: chunk.page_number,
+          text: chunk.content,
+          effectiveFrom: '',
           effectiveUntil: null,
-          status: 'In Force',
-        },
-      ],
-    };
-    onAddDocument(newDoc);
-    setSelectedDocId(newId);
-    setUploadSuccessBanner(
-      `Ingested ${newId} into local storage (./storage) with SHA 256 checksum and page anchored provisions.`
-    );
+          status: 'Unknown',
+        })),
+      });
+    } catch (error) {
+      if (requestId !== chunkLoadRequest.current) return;
+      setStoredDocumentsError(
+        error instanceof Error
+          ? error.message
+          : 'Could not load stored document passages.'
+      );
+    }
   };
 
   const handleRunLiveExtraction = async (e: React.FormEvent) => {
@@ -120,22 +179,13 @@ export const DocumentIntelligenceView: React.FC<
     setLastExtractedVerified(null);
 
     try {
-      const response = await fetch('/api/stasis/extract-claim', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          documentTitle: extractDocTitle,
-          section: extractSection,
-          page: extractPage,
-          rawText: extractText,
-          jurisdiction: extractJurisdiction,
-        }),
+      const data = await stasisApi.extractClaim({
+        documentTitle: extractDocTitle,
+        section: extractSection,
+        page: extractPage,
+        rawText: extractText,
+        jurisdiction: extractJurisdiction,
       });
-
-      const data = await response.json();
-      if (!response.ok) {
-        throw new Error(data.error || 'Failed to extract structured claim');
-      }
 
       const newClaim: LegalClaim = {
         id: `CLM-${100 + claims.length + 1}`,
@@ -143,19 +193,19 @@ export const DocumentIntelligenceView: React.FC<
         action: data.action,
         object: data.object,
         modality: data.modality as LegalClaim['modality'],
-        timeConstraint: data.timeConstraint,
-        conditions: data.conditions || [],
-        exceptions: data.exceptions || [],
-        numericalValues: data.numericalValues || [],
+        timeConstraint: data.timeConstraint ?? undefined,
+        conditions: data.conditions,
+        exceptions: data.exceptions,
+        numericalValues: data.numericalValues,
         jurisdiction: extractJurisdiction,
         applicableEntities: data.applicableEntities || [data.subject],
         source: {
-          documentId: `DOC-00${documents.length}`,
+          documentId: 'USER-SUPPLIED',
           documentTitle: extractDocTitle,
-          version: 'v1.0 (Live Extracted)',
+          version: 'User-provided reference',
           section: extractSection,
           page: extractPage,
-          text: data.verbatimQuote || extractText,
+          text: data.verbatimQuote,
         },
       };
 
@@ -170,6 +220,33 @@ export const DocumentIntelligenceView: React.FC<
       setIsExtracting(false);
     }
   };
+
+  const uploadDateFields: {
+    label: string;
+    value: string;
+    onChange: (value: string) => void;
+  }[] = [
+    {
+      label: 'Publication date',
+      value: uploadPublicationDate,
+      onChange: setUploadPublicationDate,
+    },
+    {
+      label: 'Commencement date',
+      value: uploadCommencementDate,
+      onChange: setUploadCommencementDate,
+    },
+    {
+      label: 'Effective from',
+      value: uploadEffectiveFrom,
+      onChange: setUploadEffectiveFrom,
+    },
+    {
+      label: 'Effective until',
+      value: uploadEffectiveUntil,
+      onChange: setUploadEffectiveUntil,
+    },
+  ];
 
   return (
     <div className="space-y-8">
@@ -201,16 +278,59 @@ export const DocumentIntelligenceView: React.FC<
             />
           </div>
 
-          <button
-            type="button"
-            onClick={handleIngestSampleInstrument}
+          <label
             className="button-sm py-2 px-3 text-[var(--text-primary)] bg-[var(--surface-card)] hover:bg-[var(--surface-card-elevated)] border border-[var(--border-card)] rounded-lg active:scale-[0.98] transition-[transform,opacity,background-color] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--action-primary)]"
           >
             <UploadSimple size={16} />
-            <span>Ingest OSHWC Code PDF</span>
+            <span>{isUploading ? 'Uploading PDF...' : 'Upload PDF'}</span>
+            <input
+              type="file"
+              accept=".pdf,application/pdf"
+              disabled={isUploading}
+              onChange={handleUploadPdf}
+              aria-label="Upload a legal PDF for indexing"
+              className="sr-only"
+            />
+          </label>
+          <button
+            type="button"
+            onClick={handleReloadIndexedDocuments}
+            disabled={isLoadingStoredDocuments}
+            className="button-xsm py-2 px-3 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-lg text-[var(--text-secondary)] disabled:opacity-50"
+          >
+            {isLoadingStoredDocuments ? 'Loading...' : 'Reload indexed list'}
           </button>
         </div>
       </div>
+
+      <details className="p-4 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-xl">
+        <summary className="caption-2 text-[var(--text-secondary)] cursor-pointer">
+          Optional document-level metadata (not inferred from the PDF)
+        </summary>
+        <div className="grid grid-cols-1 md:grid-cols-5 gap-3 mt-4">
+          <input
+            value={uploadJurisdiction}
+            onChange={(event) => setUploadJurisdiction(event.target.value)}
+            placeholder="Jurisdiction"
+            aria-label="Document jurisdiction"
+            className="p-2 body-6 bg-[var(--surface-card-inset)] border border-[var(--border-subtle)] rounded-lg"
+          />
+          {uploadDateFields.map(({ label, value, onChange }) => (
+            <label key={label} className="space-y-1">
+              <span className="caption-4 text-[var(--text-muted)]">
+                {label}
+              </span>
+              <input
+                type="date"
+                value={value}
+                onChange={(event) => onChange(event.target.value)}
+                aria-label={label}
+                className="w-full p-2 body-6 bg-[var(--surface-card-inset)] border border-[var(--border-subtle)] rounded-lg"
+              />
+            </label>
+          ))}
+        </div>
+      </details>
 
       {/* State & Illustrative Corpus Provenance Toolbar */}
       <WorkspaceStateToolbar
@@ -236,14 +356,24 @@ export const DocumentIntelligenceView: React.FC<
           </button>
         </div>
       )}
+      {uploadError && (
+        <div role="alert" className="caption-2 text-[var(--action-primary)]">
+          {uploadError}
+        </div>
+      )}
+      {storedDocumentsError && (
+        <div role="alert" className="caption-2 text-[var(--action-primary)]">
+          {storedDocumentsError}
+        </div>
+      )}
 
       {viewState === 'loading' && <WorkspaceSkeleton variant="table-split" />}
 
       {viewState === 'empty' && (
         <WorkspaceEmptyState
           title="No legal instruments match the active repository view"
-          description="Ingest an Act, Rule, Amendment or Gazette PDF to extract page anchored sections, provisos and Pydantic legal claims."
-          actionLabel="Ingest sample OSHWC Code PDF"
+          description="Upload a text-based PDF to extract page-anchored passages and add it to persistent retrieval."
+          actionLabel="Close empty state"
           onAction={() => {
             setSearchQuery('');
             setViewState('ready');
@@ -253,9 +383,9 @@ export const DocumentIntelligenceView: React.FC<
 
       {viewState === 'error' && (
         <WorkspaceErrorState
-          title="PyMuPDF section chunking or checksum verification failed"
-          explanation="The uploaded file could not be segmented into section and proviso boundaries because the document header index was unreadable."
-          nextStep="Retry with the verified repository instruments or switch to PaddleOCR layout extraction for scanned gazettes."
+          title="Document preview error"
+          explanation="This preview state does not report a live document-processing failure."
+          nextStep="Upload a text-based PDF or review the API error shown above."
           onRetry={() => setViewState('ready')}
         />
       )}
@@ -287,7 +417,7 @@ export const DocumentIntelligenceView: React.FC<
                       return (
                         <tr
                           key={doc.id}
-                          onClick={() => setSelectedDocId(doc.id)}
+                          onClick={() => handleSelectDocument(doc)}
                           className={`cursor-pointer transition-colors duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
                             isSelected
                               ? 'bg-[var(--surface-card-elevated)]'
