@@ -1,5 +1,5 @@
 from fastapi import APIRouter
-from app.api.v1.routes import documents, analysis, claims, findings
+from app.api.v1.routes import documents, analysis, claims, findings, copilot
 from app.core.database import verify_postgres_connection
 
 api_router = APIRouter()
@@ -28,3 +28,4 @@ api_router.include_router(documents.router, prefix="/documents", tags=["document
 api_router.include_router(analysis.router, prefix="/analysis", tags=["analysis"])
 api_router.include_router(claims.router, prefix="/claims", tags=["claims"])
 api_router.include_router(findings.router, prefix="/findings", tags=["findings"])
+api_router.include_router(copilot.router, prefix="/copilot", tags=["copilot"])
