@@ -1,34 +1,22 @@
 # STASIS.ai
 
-**Legal intelligence grounded in evidence.**
+**Research intelligence, grounded in evidence.**
 
-STASIS.ai is a React + Vite + TypeScript legal-research workspace with a
-FastAPI application backend. It is an evidence-first prototype for Indian
-labour and employment law, not a source of legal advice.
+STASIS.ai is an AI-powered research intelligence platform designed to help people explore complex information, connect knowledge across documents, and generate verifiable, evidence-backed insights.
+
+The core engine is being developed to work across domains. Academic research, business intelligence, scientific literature, technology research, and policy analysis are potential applications. **Legal research is the first domain being developed**, and the current specialised workflows and evaluation requirements reflect that starting point.
+
+STASIS.ai combines a React + Vite + TypeScript workspace with a FastAPI backend. It is an evidence-first prototype: the goal is not simply to generate answers, but to make it possible to inspect the sources and verify how an answer was reached.
 
 ## Current architecture and status
 
-- The frontend uses a shared API client and sends application requests to
-  FastAPI at `VITE_STASIS_API_BASE_URL` (default
-  `http://localhost:8000/api/v1`).
-- FastAPI implements PDF ingestion, persisted document/chunk reads, hybrid
-  retrieval, Gemini-backed copilot/claim extraction/policy audit/workflow, and
-  date-aware provision comparison, alongside the local Ollama text-generation
-  endpoint.
-- PostgreSQL, pgvector, full-text search, Sentence Transformers, and Gemini
-  are required to run the complete backend. They are configured through
-  `backend/.env`; migrations are explicit and are not run at startup.
-- The frontend `npm run dev` command still starts `server.ts`, an Express host
-  that mounts Vite and retains the four former Gemini routes as a transition
-  fallback. The frontend no longer calls those Express routes. Keep this
-  fallback until a database-backed FastAPI integration is verified; it is not
-  the intended application API.
-- Static sample workspace content is illustrative and may be fictional.
-  Treat only retrieved, source-verified backend evidence as evidence.
+- The frontend uses a shared API client and sends application requests to FastAPI at `VITE_STASIS_API_BASE_URL` (default `http://localhost:8000/api/v1`).
+- FastAPI implements PDF ingestion, persisted document/chunk reads, hybrid retrieval, Gemini-backed copilot/claim extraction/policy audit/workflow, and date-aware provision comparison, alongside the local Ollama text-generation endpoint.
+- PostgreSQL, pgvector, full-text search, Sentence Transformers, and Gemini are required to run the complete backend. They are configured through `backend/.env`; migrations are explicit and are not run at startup.
+- The frontend `npm run dev` command still starts `server.ts`, an Express host that mounts Vite and retains the four former Gemini routes as a transition fallback. The frontend no longer calls those Express routes. Keep this fallback until a database-backed FastAPI integration is verified; it is not the intended application API.
+- Static sample workspace content is illustrative and may be fictional. Treat only retrieved, source-verified backend evidence as evidence.
 
-STASIS.ai is a legal-document intelligence engineering project exploring how AI can help users inspect, retrieve, understand, and compare legal provisions across uploaded documents.
-
-Its central idea is simple: legal analysis should not stop at generating an answer. It should show the source evidence, preserve document context, and make every important claim verifiable.
+The central idea is simple: research should not stop at generating an answer. STASIS should preserve source context, connect relevant material, distinguish evidence from inference, and make important claims verifiable.
 
 **Developed by:**
 - Ashwin Perumal S R
@@ -40,63 +28,71 @@ Its central idea is simple: legal analysis should not stop at generating an answ
 
 ## What STASIS is being built to do
 
-The intended product is organised around three core capabilities:
+STASIS is being designed around a reusable research engine and domain-specific workflows. The core pipeline should be shared; specialised analysis should be added where a domain requires it.
 
-### 1. Documents
-Upload and manage legal PDFs, extract their text, preserve page references, and prepare the material for retrieval.
+### 1. Knowledge workspace
 
-### 2. Legal RAG Copilot
-Ask questions about the uploaded corpus and receive answers grounded in retrieved passages, with document and page-level citations. When the available evidence is insufficient, the system should say so rather than invent an answer.
+Upload and organise source material such as research papers, reports, policy documents, technical documentation, and other text-based PDFs. Extract content while preserving page references and document metadata.
 
-### 3. Provision Analysis
-Extract structured claims from legal provisions and compare relevant passages. Distinguish semantic relationships (such as contradiction or entailment) from legal relationships (such as amendment, exception, or supersession), while accounting for dates and applicability context.
+### 2. Research Copilot
 
-These capabilities are intended to share the same ingestion, indexing, retrieval, and evidence-verification pipeline.
+Ask questions across an uploaded collection and receive answers grounded in retrieved passages. The system should show where information came from, preserve document and page-level citations, and acknowledge when the available evidence is insufficient.
+
+### 3. Cross-document analysis
+
+Compare sources, identify agreements and contradictions, trace how ideas or findings relate, and synthesise evidence across a collection. Research-gap discovery and structured insight generation are planned capabilities, not claims of current implementation.
+
+### Initial domain: legal research
+
+The first specialised workflow focuses on Indian legal and regulatory material. It explores provision analysis, structured claim extraction, and date-aware comparison while accounting for legal context such as commencement, amendments, exceptions, jurisdiction, and applicability. These legal-specific capabilities are one application of the broader research engine, not the limit of the product.
+
+These workflows are intended to share the same ingestion, indexing, retrieval, and evidence-verification pipeline.
 
 ## Design principles
 
 - **Evidence before answers:** important statements should be traceable to source passages.
 - **Verifiable citations:** quoted text and page references must be checked against extracted source content.
 - **Explicit uncertainty:** abstain when the corpus cannot support a conclusion.
-- **Legal context matters:** dates, commencement, jurisdiction, exceptions, and instrument hierarchy must not be collapsed into simple text similarity.
-- **Local-first AI:** the target system should run inference locally without requiring hosted LLM or embedding API keys.
+- **Context matters:** preserve document structure, dates, definitions, scope, and domain-specific context rather than relying on text similarity alone.
+- **Reusable research engine:** keep ingestion, indexing, retrieval, and provenance separate from domain-specific analysis workflows.
+- **Local-first AI:** the target system should support local inference without requiring hosted LLM or embedding API keys.
 - **Engineering over appearances:** features should only be described as implemented when they have been tested in the running application.
 
-STASIS is an engineering project, not legal advice. It does not determine legal validity or replace qualified legal professionals.
+STASIS is an experimental research tool. Its outputs may be incomplete or incorrect; users should inspect original sources and apply appropriate domain expertise before relying on conclusions.
 
 ---
 
 ## Target architecture
 
 ```text
-React + TypeScript frontend
-          |
-          v
-FastAPI application (modular monolith)
-          |
-          v
-PDF ingestion and page-aware parsing
-          |
-          v
-Section-aware chunking and metadata
-          |
-          v
-Local embeddings + keyword index
-          |
-          v
-Hybrid retrieval + Reciprocal Rank Fusion
-          |
-          v
-Optional local reranking
-          |
-          v
-Local LLM inference
-          |
-          v
-Source and citation verification
-          |
-          v
-Grounded answer / provision analysis
+React + TypeScript research workspace
+                 |
+                 v
+       FastAPI application
+                 |
+                 v
+     Document ingestion and parsing
+                 |
+                 v
+    Structure-aware chunking + metadata
+                 |
+                 v
+       Embeddings + keyword index
+                 |
+                 v
+   Hybrid retrieval + Reciprocal Rank Fusion
+                 |
+                 v
+       Optional local reranking
+                 |
+                 v
+          LLM inference
+                 |
+                 v
+      Source and citation verification
+                 |
+                 v
+   Grounded answers + research workflows
 ```
 
 ### Intended technology stack
@@ -126,7 +122,7 @@ The responsibilities below describe the planned ownership and contribution scope
 
 **Primary focus:** document understanding, indexing, and retrieval.
 
-This track is responsible for turning uploaded legal documents into structured, searchable evidence that the generation layer can consume.
+This track is responsible for turning uploaded source documents into structured, searchable evidence that the generation layer can consume.
 
 | Responsibility | Engineering scope |
 |---|---|
@@ -146,7 +142,7 @@ This track is responsible for turning uploaded legal documents into structured, 
 
 ### Ashwin Perumal S R
 
-**Primary focus:** evidence-grounded generation, verification, and legal analysis.
+**Primary focus:** evidence-grounded generation, verification, and specialised analysis workflows.
 
 This track is responsible for converting retrieved evidence into useful answers while making the system explicit about what the source material does and does not establish.
 
@@ -159,13 +155,13 @@ This track is responsible for converting retrieved evidence into useful answers 
 | Citation handling | Carry source metadata through generation and associate answer claims with the passages that support them. |
 | Citation verification | Check quoted passages and page references against the extracted source text; reject or flag citations that cannot be verified. |
 | Abstention and uncertainty | Define conditions under which the system should ask for clarification, qualify an answer, or abstain because the corpus does not provide sufficient support. |
-| Legal claim extraction | Develop structured representations of claims, obligations, conditions, exceptions, and other relevant elements in legal provisions. |
-| Provision analysis | Compare retrieved provisions and distinguish possible contradiction, entailment, exception, amendment, and supersession relationships. |
-| Temporal and jurisdictional context | Account for dates, commencement, applicability, and jurisdictional context when analysing legal material; avoid treating text similarity alone as a legal conclusion. |
+| Domain-specific analysis | Develop specialised extraction, comparison, and reasoning workflows on top of the shared research engine. |
+| Initial legal workflows | Explore structured legal-claim extraction, provision comparison, and temporal/jurisdictional context for the first domain. |
+| Evaluation | Build evaluation cases for groundedness, citation accuracy, and abstention, then extend them to other research domains. |
 
-**Expected outputs:** a local generation service, evidence-aware prompts and context assembly, answer and citation verification logic, structured legal-analysis outputs, and evaluation cases for groundedness and abstention.
+**Expected outputs:** a local generation service, evidence-aware prompts and context assembly, answer and citation verification logic, specialised analysis workflows, and evaluation cases for groundedness and abstention.
 
-**Relevant engineering areas:** Python, FastAPI, Ollama, local LLM inference, prompt engineering, RAG orchestration, structured extraction, source attribution, citation validation, legal NLP, and evaluation of generated answers.
+**Relevant engineering areas:** Python, FastAPI, Ollama, local LLM inference, prompt engineering, RAG orchestration, structured extraction, source attribution, citation validation, and evaluation of generated answers.
 
 ### Shared integration contract
 
@@ -185,7 +181,7 @@ Neither track is an isolated feature. Retrieval quality affects answer quality, 
 
 A useful integration test should exercise the full sequence:
 
-1. Upload a text-based legal PDF.
+1. Upload a text-based source PDF.
 2. Extract its text while preserving page information.
 3. Chunk the document and store its metadata.
 4. Generate local embeddings and index the chunks.
@@ -213,6 +209,7 @@ The following distinction is important: the target architecture is not a claim t
 | Local Ollama inference | FastAPI generation endpoint implemented; mocked tests pass, live inference not yet verified |
 | Local embedding and reranking | Not yet verified end to end |
 | Complete PDF-to-cited-answer workflow | Not yet verified end to end |
+| Domain-independent workflows | Product direction; not yet implemented or evaluated across domains |
 | Provision comparison and legal relationship analysis | Under development; do not assume production-grade legal reasoning |
 
 **Local-inference scope:** the FastAPI generation endpoint documented below uses Ollama and does not require a hosted inference key. Existing Gemini configuration and legacy Express Gemini endpoints remain in the repository and have not been removed or migrated. The new endpoint is a prompt-to-text foundation; it does not yet implement RAG, evidence grounding, citations, or frontend integration.
@@ -221,12 +218,9 @@ The following distinction is important: the target architecture is not a claim t
 
 ### Local LLM with Ollama
 
-Ollama provides a local model runtime for the FastAPI generation endpoint. This
-endpoint sends prompts to the configured Ollama instance rather than a hosted
-inference API; the endpoint does not need a Gemini key.
+Ollama provides a local model runtime for the FastAPI generation endpoint. This endpoint sends prompts to the configured Ollama instance rather than a hosted inference API; the endpoint does not need a Gemini key.
 
-1. Install Ollama from [ollama.com](https://ollama.com) and start the Ollama
-   application/service.
+1. Install Ollama from [ollama.com](https://ollama.com) and start the Ollama application/service.
 2. Pull the default model and verify it can run locally:
 
 ```powershell
@@ -234,8 +228,7 @@ ollama pull qwen2.5:3b
 ollama run qwen2.5:3b
 ```
 
-Keep Ollama running while using the API. Its default API address is
-`http://localhost:11434`. The backend never downloads model weights at startup.
+Keep Ollama running while using the API. Its default API address is `http://localhost:11434`. The backend never downloads model weights at startup.
 
 ### Requirements
 
@@ -243,9 +236,8 @@ Keep Ollama running while using the API. Its default API address is
 - Python 3.11+
 - Ollama for local generation
 - PostgreSQL with permission to enable the `vector` extension
-- A Gemini API key and model name for existing Gemini-backed RAG workflows and the legacy Express fallback
-- Network access to download the configured embedding and reranking models
-  the first time they are used
+- A Gemini API key and model name for existing Gemini-backed workflows and the legacy Express fallback
+- Network access to download the configured embedding and reranking models the first time they are used
 - Git
 
 ## Configure and run
@@ -256,9 +248,7 @@ Create the root environment file for Vite and the transitional Express host:
 Copy-Item .env.example .env
 ```
 
-Set `VITE_STASIS_API_BASE_URL` if FastAPI is not at its default local URL.
-`GEMINI_API_KEY` and `GEMINI_MODEL_NAME` in the root environment are only used
-by the retained Express fallback.
+Set `VITE_STASIS_API_BASE_URL` if FastAPI is not at its default local URL. `GEMINI_API_KEY` and `GEMINI_MODEL_NAME` in the root environment are only used by the retained Express fallback.
 
 Run the frontend development host:
 
@@ -269,9 +259,7 @@ npm run dev
 
 The Express development server serves the Vite application on port `3000`.
 
-**Note:** the Express server retains legacy Gemini-powered endpoints. The new
-FastAPI `/copilot/generate` endpoint uses local Ollama; the existing evidence-
-grounded Copilot route continues to use its Gemini configuration.
+**Note:** the Express server retains legacy Gemini-powered endpoints. The new FastAPI `/copilot/generate` endpoint uses local Ollama; the existing evidence-grounded Copilot route continues to use its Gemini configuration.
 
 ### FastAPI backend
 
@@ -280,7 +268,7 @@ From the repository root, using PowerShell:
 ```powershell
 Set-Location backend
 python -m venv .venv
-.\.venv\Scripts\Activate.ps1
+.\\.venv\\Scripts\\Activate.ps1
 python -m pip install -r requirements.txt
 Copy-Item .env.example .env
 # Configure DATABASE_URL for database-backed routes, GEMINI_API_KEY and
@@ -290,39 +278,25 @@ python -m alembic upgrade head
 uvicorn app.main:app --reload --port 8000
 ```
 
-`GET /health` checks that the API process is up. `GET /api/v1/health` also
-probes the database and pgvector extension; it reports `degraded` until both
-are available. An empty `DATABASE_URL` is allowed for startup and health
-inspection, but database-backed routes will not work.
+`GET /health` checks that the API process is up. `GET /api/v1/health` also probes the database and pgvector extension; it reports `degraded` until both are available. An empty `DATABASE_URL` is allowed for startup and health inspection, but database-backed routes will not work.
 
 ## Implemented API workflows
 
-- Upload text-based PDFs. PyMuPDF stores page text and section-aware chunks;
-  document metadata and vectors are persisted in PostgreSQL.
-- Search combines pgvector cosine ranking and PostgreSQL keyword ranking using
-  reciprocal-rank fusion, then reranks candidates with a cross-encoder.
-- Copilot receives selected passages only. Its quotations are checked against
-  both the retrieved chunk and persisted source-page text.
+- Upload text-based PDFs. PyMuPDF stores page text and section-aware chunks; document metadata and vectors are persisted in PostgreSQL.
+- Search combines pgvector cosine ranking and PostgreSQL keyword ranking using reciprocal-rank fusion, then reranks candidates with a cross-encoder.
+- Copilot receives selected passages only. Its quotations are checked against both the retrieved chunk and persisted source-page text.
 - Claim extraction validates its quote against the submitted source text.
-- Policy audit validates returned excerpts against the submitted policy and
-  requires one result per requested obligation. It is not a legal compliance
-  determination.
-- Provision comparison separates semantic from legal relationships and
-  reports date/jurisdiction uncertainty. The workflow endpoint is one Gemini
-  call, not five autonomous agents.
+- Policy audit validates returned excerpts against the submitted policy and requires one result per requested obligation. It is not a legal compliance determination.
+- Provision comparison separates semantic from legal relationships and reports date/jurisdiction uncertainty. The workflow endpoint is one Gemini call, not five autonomous agents.
 
-Persistent claim/finding lists and asynchronous analysis jobs are not
-implemented and return HTTP 501. Scanned PDFs requiring OCR are rejected.
-Embedding and reranking models are lazy-loaded; model downloads and live model
-calls have not been verified in this environment.
+Persistent claim/finding lists and asynchronous analysis jobs are not implemented and return HTTP 501. Scanned PDFs requiring OCR are rejected. Embedding and reranking models are lazy-loaded; model downloads and live model calls have not been verified in this environment.
 
 ## Local generation endpoint
 
-`POST /api/v1/copilot/generate` accepts a prompt and returns the selected
-model, generated response, and provider:
+`POST /api/v1/copilot/generate` accepts a prompt and returns the selected model, generated response, and provider:
 
 ```powershell
-$body = @{ prompt = "Explain the difference between an offer and an invitation to offer." } | ConvertTo-Json
+$body = @{ prompt = "Summarise the main findings in this research paper." } | ConvertTo-Json
 Invoke-RestMethod `
   -Uri "http://localhost:8000/api/v1/copilot/generate" `
   -Method Post `
@@ -335,22 +309,14 @@ For example:
 ```json
 {
   "model": "qwen2.5:3b",
-  "response": "An offer is a clear expression of willingness to contract...",
+  "response": "The paper's main findings are...",
   "provider": "ollama"
 }
 ```
 
-To select another model, pull it with `ollama pull <model>`, set
-`OLLAMA_MODEL=<model>` in `backend/.env`, and restart FastAPI. Set
-`OLLAMA_BASE_URL` to another Ollama server address if needed, and set
-`OLLAMA_TIMEOUT_SECONDS` to a positive value suitable for the model and
-hardware.
+To select another model, pull it with `ollama pull <model>`, set `OLLAMA_MODEL=<model>` in `backend/.env`, and restart FastAPI. Set `OLLAMA_BASE_URL` to another Ollama server address if needed, and set `OLLAMA_TIMEOUT_SECONDS` to a positive value suitable for the model and hardware.
 
-This endpoint performs plain prompt generation only. It does not retrieve
-documents, construct RAG context, produce or verify citations, or connect the
-frontend to Ollama. The evidence-grounded Copilot route remains separate and
-uses the existing Gemini integration. Tests mock Ollama and do not require
-model weights; a live local Ollama inference test has not been completed.
+This endpoint performs plain prompt generation only. It does not retrieve documents, construct RAG context, produce or verify citations, or connect the frontend to Ollama. The evidence-grounded Copilot route remains separate and uses the existing Gemini integration. Tests mock Ollama and do not require model weights; a live local Ollama inference test has not been completed.
 
 ## Validation
 
@@ -367,11 +333,7 @@ npm run lint
 npm run build
 ```
 
-See [docs/migration-audit.md](docs/migration-audit.md) for the pre-change
-baseline and verified migration status, [docs/architecture.md](docs/architecture.md)
-for current components, [docs/api-design.md](docs/api-design.md) for endpoint
-contracts, and [docs/database-schema.md](docs/database-schema.md) for the
-PostgreSQL schema and migration boundaries.
+See [docs/migration-audit.md](docs/migration-audit.md) for the pre-change baseline and verified migration status, [docs/architecture.md](docs/architecture.md) for current components, [docs/api-design.md](docs/api-design.md) for endpoint contracts, and [docs/database-schema.md](docs/database-schema.md) for the PostgreSQL schema and migration boundaries.
 
 ---
 
@@ -379,16 +341,17 @@ PostgreSQL schema and migration boundaries.
 
 The next milestones are deliberately narrow:
 
-1. Integrate local embeddings and establish a persistent document/chunk index.
-2. Complete one end-to-end workflow: upload a text-based PDF, extract and chunk pages, index it, ask a question, retrieve evidence, generate a locally inferred answer, and verify its citations against the source.
-3. Test the workflow with actual local services before expanding the feature set.
+1. Verify one complete workflow: upload a text-based PDF, extract and chunk pages, index it, ask a question, retrieve evidence, generate an answer, and verify its citations against the source.
+2. Build a small evaluation set to measure retrieval relevance, citation accuracy, and abstention before tuning the pipeline.
+3. Separate the reusable document/retrieval engine from legal-specific workflows without duplicating ingestion or indexing.
+4. Test the shared engine with a second document domain, such as academic research papers, and identify only the domain-specific adaptations that are actually needed.
 
-After that workflow is reliable, extend the shared retrieval foundation into structured claim extraction and provision comparison. OCR, multi-agent workflows, knowledge graphs, and distributed workers should remain out of scope until there is a demonstrated need.
+OCR, multi-agent workflows, knowledge graphs, and distributed workers should remain out of scope until there is a demonstrated need.
 
-## Corpus and legal-data caution
+## Corpus and source-data caution
 
-Any fictional or illustrative sample corpus in this repository is demonstration material, not authoritative legislation. Do not use it as a source of legal conclusions. A serious evaluation corpus should be built from identifiable primary legal sources, with document provenance and human-reviewed labels.
+Sample or illustrative documents in this repository are demonstration material, not authoritative sources. Do not use them as a basis for consequential conclusions. A serious evaluation corpus should use identifiable primary sources, preserve document provenance, and include human-reviewed labels appropriate to the research domain.
 
 ## Disclaimer
 
-STASIS.ai is an experimental legal-document intelligence project. Its outputs may be incomplete or incorrect. Always consult the original legal instruments and qualified legal professionals before relying on legal interpretations or taking action.
+STASIS.ai is an experimental research intelligence project. Its outputs may be incomplete or incorrect. Always inspect the original sources and apply appropriate domain expertise before relying on generated analysis. Its initial legal-research workflows do not constitute legal advice or replace qualified legal professionals.
