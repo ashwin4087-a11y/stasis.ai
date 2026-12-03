@@ -14,8 +14,8 @@ from app.schemas.capabilities import (
     AgentStageSummary,
     AgentWorkflowModelOutput,
     ClaimModelOutput,
-    CopilotCitation,
-    CopilotResponse,
+    CopilotModelCitation,
+    CopilotModelOutput,
     PolicyAuditResponse,
     PolicyAuditResult,
     TimeConstraint,
@@ -181,17 +181,14 @@ def test_copilot_sends_only_selected_evidence_and_verifies_citations(monkeypatch
         ],
     )
 
-    generated_response = CopilotResponse(
+    generated_response = CopilotModelOutput(
         assumedDateUsed="2025-09-15",
         abstentionTriggered=False,
         directStatutorySummary="A Safety Committee is required [DOC-A, Section 1, p. 1].",
         contextualInference="The stated period begins at notification.",
         citations=[
-            CopilotCitation(
-                documentId="DOC-A",
-                documentTitle="Untrusted title",
-                section="Section 1",
-                page=1,
+            CopilotModelCitation(
+                evidenceIndex=1,
                 verbatimQuote="within 60 days of notification",
                 roleInAnswer="States the time limit.",
             )
@@ -203,7 +200,7 @@ def test_copilot_sends_only_selected_evidence_and_verifies_citations(monkeypatch
         nonlocal observed_prompt
         observed_prompt = prompt
         assert system_instruction == copilot.COPILOT_SYSTEM_PROMPT
-        assert output_format == CopilotResponse.model_json_schema(by_alias=True)
+        assert output_format == CopilotModelOutput.model_json_schema(by_alias=True)
         return LLMGeneration(
             model="qwen2.5:3b",
             response=generated_response.model_dump_json(by_alias=True),
@@ -222,10 +219,14 @@ def test_copilot_sends_only_selected_evidence_and_verifies_citations(monkeypatch
 
     assert response.status_code == 200
     assert "Unrelated document" not in observed_prompt
-    assert response.json()["citations"][0]["documentTitle"] == "Sample Act"
-    assert response.json()["citations"][0]["verbatimQuote"] == (
-        "within 60 days of notification"
-    )
+    assert '"evidenceIndex": 1' in observed_prompt
+    citation = response.json()["citations"][0]
+    assert citation["documentId"] == "DOC-A"
+    assert citation["documentTitle"] == "Sample Act"
+    assert citation["section"] == "Section 1"
+    assert citation["page"] == 1
+    assert citation["verbatimQuote"] == "within 60 days of notification"
+    assert "evidenceIndex" not in citation
     service.generate.assert_awaited_once()
 
 
@@ -293,6 +294,251 @@ def test_copilot_rejects_malformed_ollama_output(
     assert response.json() == {
         "detail": "The model returned output that failed validation."
     }
+
+
+@pytest.mark.parametrize(
+    ("direct_summary", "contextual_inference"),
+    [("", "Valid inference."), ("   ", "Valid inference."), ("Valid summary.", " ")],
+)
+def test_copilot_rejects_empty_answer_fields_when_not_abstaining(
+    monkeypatch, direct_summary: str, contextual_inference: str
+) -> None:
+    from app.services import copilot
+
+    app.dependency_overrides[get_db] = lambda: None
+    monkeypatch.setattr(
+        copilot,
+        "search_hybrid",
+        lambda *_args, **_kwargs: [
+            RetrievedPassage(
+                document_id="DOC-A",
+                document_title="Sample Act",
+                jurisdiction="Central",
+                page_number=1,
+                section_reference="Section 1",
+                content="Every employer shall constitute a Safety Committee.",
+                source_page_text="Every employer shall constitute a Safety Committee.",
+                relevance_score=0.9,
+                publication_date=None,
+                commencement_date=None,
+                effective_from=None,
+                effective_until=None,
+            )
+        ],
+    )
+    bad_output = CopilotModelOutput(
+        assumedDateUsed="2025-09-15",
+        abstentionTriggered=False,
+        directStatutorySummary=direct_summary,
+        contextualInference=contextual_inference,
+        citations=[
+            CopilotModelCitation(
+                evidenceIndex=1,
+                verbatimQuote="constitute a Safety Committee",
+                roleInAnswer="Core duty.",
+            )
+        ],
+        verificationNotice="Verified.",
+    )
+    service = Mock()
+    service.generate = AsyncMock(
+        return_value=LLMGeneration(
+            model="qwen2.5:3b", response=bad_output.model_dump_json(by_alias=True)
+        )
+    )
+    app.dependency_overrides[get_ollama_service] = lambda: service
+
+    response = client.post(
+        "/api/v1/copilot/",
+        json={"query": "What does this document require?"},
+    )
+
+    assert response.status_code == 502
+
+
+def test_copilot_supplies_fallback_for_empty_verification_notice(monkeypatch) -> None:
+    from app.services import copilot
+
+    app.dependency_overrides[get_db] = lambda: None
+    monkeypatch.setattr(
+        copilot,
+        "search_hybrid",
+        lambda *_args, **_kwargs: [
+            RetrievedPassage(
+                document_id="DOC-A",
+                document_title="Sample Act",
+                jurisdiction="Central",
+                page_number=1,
+                section_reference="Section 1",
+                content="Every employer shall constitute a Safety Committee.",
+                source_page_text="Every employer shall constitute a Safety Committee.",
+                relevance_score=0.9,
+                publication_date=None,
+                commencement_date=None,
+                effective_from=None,
+                effective_until=None,
+            )
+        ],
+    )
+    output = CopilotModelOutput(
+        assumedDateUsed="2025-09-15",
+        abstentionTriggered=False,
+        directStatutorySummary="Every employer must constitute a Safety Committee.",
+        contextualInference="No commencement limits are specified in this excerpt.",
+        citations=[
+            CopilotModelCitation(
+                evidenceIndex=1,
+                verbatimQuote="constitute a Safety Committee",
+                roleInAnswer="Core duty.",
+            )
+        ],
+        verificationNotice="   ",
+    )
+    service = Mock()
+    service.generate = AsyncMock(
+        return_value=LLMGeneration(
+            model="qwen2.5:3b", response=output.model_dump_json(by_alias=True)
+        )
+    )
+    app.dependency_overrides[get_ollama_service] = lambda: service
+
+    response = client.post(
+        "/api/v1/copilot/",
+        json={"query": "What does this document require?"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["verificationNotice"].strip() != ""
+
+
+@pytest.mark.parametrize(
+    ("evidence_index", "quote"),
+    [
+        (99, "constitute a Safety Committee"),
+        (1, "text only present on page two"),
+    ],
+)
+def test_copilot_rejects_invalid_evidence_index_or_cross_passage_quote(
+    monkeypatch, evidence_index: int, quote: str
+) -> None:
+    from app.services import copilot
+
+    app.dependency_overrides[get_db] = lambda: None
+    monkeypatch.setattr(
+        copilot,
+        "search_hybrid",
+        lambda *_args, **_kwargs: [
+            RetrievedPassage(
+                document_id="DOC-A",
+                document_title="Sample Act",
+                jurisdiction="Central",
+                page_number=1,
+                section_reference="Section 1",
+                content="Every employer shall constitute a Safety Committee.",
+                source_page_text="Every employer shall constitute a Safety Committee.",
+                relevance_score=0.9,
+                publication_date=None,
+                commencement_date=None,
+                effective_from=None,
+                effective_until=None,
+            ),
+            RetrievedPassage(
+                document_id="DOC-A",
+                document_title="Sample Act",
+                jurisdiction="Central",
+                page_number=2,
+                section_reference="Section 2",
+                content="This is text only present on page two.",
+                source_page_text="This is text only present on page two.",
+                relevance_score=0.8,
+                publication_date=None,
+                commencement_date=None,
+                effective_from=None,
+                effective_until=None,
+            ),
+        ],
+    )
+    bad_output = CopilotModelOutput(
+        assumedDateUsed="2025-09-15",
+        abstentionTriggered=False,
+        directStatutorySummary="Summary.",
+        contextualInference="Inference.",
+        citations=[
+            CopilotModelCitation(
+                evidenceIndex=evidence_index,
+                verbatimQuote=quote,
+                roleInAnswer="Supports claim.",
+            )
+        ],
+        verificationNotice="Verified.",
+    )
+    service = Mock()
+    service.generate = AsyncMock(
+        return_value=LLMGeneration(
+            model="qwen2.5:3b", response=bad_output.model_dump_json(by_alias=True)
+        )
+    )
+    app.dependency_overrides[get_ollama_service] = lambda: service
+
+    response = client.post(
+        "/api/v1/copilot/",
+        json={"query": "What does this document require?"},
+    )
+
+    assert response.status_code == 502
+
+
+def test_copilot_allows_model_triggered_abstention_with_empty_citations(
+    monkeypatch,
+) -> None:
+    from app.services import copilot
+
+    app.dependency_overrides[get_db] = lambda: None
+    monkeypatch.setattr(
+        copilot,
+        "search_hybrid",
+        lambda *_args, **_kwargs: [
+            RetrievedPassage(
+                document_id="DOC-A",
+                document_title="Sample Act",
+                jurisdiction="Central",
+                page_number=1,
+                section_reference="Section 1",
+                content="Every employer shall constitute a Safety Committee.",
+                source_page_text="Every employer shall constitute a Safety Committee.",
+                relevance_score=0.9,
+                publication_date=None,
+                commencement_date=None,
+                effective_from=None,
+                effective_until=None,
+            )
+        ],
+    )
+    abstention_output = CopilotModelOutput(
+        assumedDateUsed="2025-09-15",
+        abstentionTriggered=True,
+        directStatutorySummary="Insufficient evidence in the selected passages.",
+        contextualInference="The passages do not specify penalties.",
+        citations=[],
+        verificationNotice="Abstained due to insufficient evidence.",
+    )
+    service = Mock()
+    service.generate = AsyncMock(
+        return_value=LLMGeneration(
+            model="qwen2.5:3b",
+            response=abstention_output.model_dump_json(by_alias=True),
+        )
+    )
+    app.dependency_overrides[get_ollama_service] = lambda: service
+
+    response = client.post(
+        "/api/v1/copilot/",
+        json={"query": "What is the penalty?"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["abstentionTriggered"] is True
+    assert response.json()["citations"] == []
 
 
 def test_policy_audit_rejects_unknown_obligation_ids(monkeypatch) -> None:
@@ -415,3 +661,452 @@ def test_agent_workflow_is_reported_as_single_model_call(monkeypatch) -> None:
     assert payload["executionMode"] == "single_model_call"
     assert payload["verificationAgent"]["verbatimCheckPassed"] is False
     assert "Not executed" in payload["comparisonAgent"]["toolCalled"]
+
+
+def test_copilot_deterministically_grounds_minor_quote_formatting_from_source(
+    monkeypatch,
+) -> None:
+    from app.services import copilot
+
+    passage_text = (
+        "6.1 Machine Translation On the WMT 2014 English-to-German translation task, "
+        "the big transformer model (Transformer (big) in Table 2) outperforms the best "
+        "previously reported models (including ensembles) by more than 2.0 BLEU, "
+        "establishing a new state-of-the-art BLEU score of 28.4. The configuration of "
+        "this model is listed below."
+    )
+    app.dependency_overrides[get_db] = lambda: None
+    monkeypatch.setattr(
+        copilot,
+        "search_hybrid",
+        lambda *_args, **_kwargs: [
+            RetrievedPassage(
+                document_id="DOC-PAPER",
+                document_title="attention-is-all-you-need",
+                jurisdiction=None,
+                page_number=8,
+                section_reference="Unlabeled page",
+                content=passage_text,
+                source_page_text=passage_text,
+                relevance_score=0.8,
+                publication_date=None,
+                commencement_date=None,
+                effective_from=None,
+                effective_until=None,
+            )
+        ],
+    )
+    model_output = CopilotModelOutput(
+        assumedDateUsed="2026-12-03",
+        abstentionTriggered=False,
+        directStatutorySummary="The big model achieved a BLEU score of 28.4.",
+        contextualInference="It outperformed prior models on WMT 2014 EN-DE.",
+        citations=[
+            CopilotModelCitation(
+                evidenceIndex=1,
+                verbatimQuote=(
+                    "The big transformer model (Transformer (big) in Table 2) "
+                    "outperforms the best previously reported models (including ensembles) "
+                    "by more than 2.0 BLEU, establishing a new state-of-the-art BLEU score "
+                    "of 28.4. The configuration of"
+                ),
+                roleInAnswer="States the 28.4 BLEU result.",
+            )
+        ],
+        verificationNotice="Verified.",
+    )
+    service = Mock()
+    service.generate = AsyncMock(
+        return_value=LLMGeneration(
+            model="qwen2.5:3b", response=model_output.model_dump_json(by_alias=True)
+        )
+    )
+    app.dependency_overrides[get_ollama_service] = lambda: service
+
+    response = client.post(
+        "/api/v1/copilot/",
+        json={"query": "What were the EN-DE results?"},
+    )
+
+    assert response.status_code == 200
+    quote = response.json()["citations"][0]["verbatimQuote"]
+    assert quote.startswith("the big transformer model")
+    assert quote.endswith("BLEU score of 28.4.")
+    assert quote in passage_text
+
+
+@pytest.mark.parametrize(
+    "bad_quote",
+    [
+        "Every employer shall constitute a Safety Committee within 45 days of notification.",
+        "Every employer shall not constitute a Safety Committee within 60 days of notification.",
+        "Employers must pay a fine of 50000 rupees for non-compliance.",
+    ],
+)
+def test_copilot_rejects_altered_numbers_negations_or_fabricated_claims(
+    monkeypatch, bad_quote: str
+) -> None:
+    from app.services import copilot
+
+    source_text = (
+        "Every employer shall constitute a Safety Committee within 60 days "
+        "of notification."
+    )
+    app.dependency_overrides[get_db] = lambda: None
+    monkeypatch.setattr(
+        copilot,
+        "search_hybrid",
+        lambda *_args, **_kwargs: [
+            RetrievedPassage(
+                document_id="DOC-A",
+                document_title="Sample Act",
+                jurisdiction="Central",
+                page_number=1,
+                section_reference="Section 1",
+                content=source_text,
+                source_page_text=source_text,
+                relevance_score=0.9,
+                publication_date=None,
+                commencement_date=None,
+                effective_from=None,
+                effective_until=None,
+            )
+        ],
+    )
+    bad_output = CopilotModelOutput(
+        assumedDateUsed="2025-09-15",
+        abstentionTriggered=False,
+        directStatutorySummary="Summary.",
+        contextualInference="Inference.",
+        citations=[
+            CopilotModelCitation(
+                evidenceIndex=1,
+                verbatimQuote=bad_quote,
+                roleInAnswer="Supports claim.",
+            )
+        ],
+        verificationNotice="Verified.",
+    )
+    service = Mock()
+    service.generate = AsyncMock(
+        return_value=LLMGeneration(
+            model="qwen2.5:3b", response=bad_output.model_dump_json(by_alias=True)
+        )
+    )
+    app.dependency_overrides[get_ollama_service] = lambda: service
+
+    response = client.post(
+        "/api/v1/copilot/",
+        json={"query": "What is required?"},
+    )
+
+    assert response.status_code == 502
+
+
+def test_domain_profile_registry_supports_legal_default_and_academic() -> None:
+    from app.core.domains import DOMAIN_PROFILES, get_domain_profile
+    from app.core.prompts import (
+        ACADEMIC_COPILOT_SYSTEM_PROMPT,
+        COPILOT_SYSTEM_PROMPT,
+    )
+
+    assert set(DOMAIN_PROFILES) == {"legal", "academic"}
+
+    default_profile = get_domain_profile()
+    legal_profile = get_domain_profile("legal")
+    academic_profile = get_domain_profile("academic")
+
+    assert default_profile is legal_profile
+    assert legal_profile.system_prompt == COPILOT_SYSTEM_PROMPT
+    assert legal_profile.apply_temporal_filtering is True
+    assert legal_profile.include_legal_metadata_in_prompt is True
+
+    assert academic_profile.system_prompt == ACADEMIC_COPILOT_SYSTEM_PROMPT
+    assert academic_profile.apply_temporal_filtering is False
+    assert academic_profile.include_legal_metadata_in_prompt is False
+
+    with pytest.raises(ValueError, match="Unsupported domain"):
+        get_domain_profile("medical")
+
+
+def test_copilot_request_defaults_and_document_ids_validation() -> None:
+    from app.schemas.capabilities import CopilotRequest
+
+    default_req = CopilotRequest(query="What is an offer?")
+    assert default_req.domain == "legal"
+    assert default_req.document_ids is None
+
+    academic_req = CopilotRequest(
+        query="What is scaled dot-product attention?",
+        domain="academic",
+        documentIds=["DOC-1", " DOC-2 ", "DOC-1"],
+    )
+    assert academic_req.domain == "academic"
+    assert academic_req.document_ids == ["DOC-1", "DOC-2"]
+
+    snake_req = CopilotRequest(
+        query="What is scaled dot-product attention?",
+        domain="academic",
+        document_ids=["DOC-3"],
+    )
+    assert snake_req.document_ids == ["DOC-3"]
+
+    response_blank = client.post(
+        "/api/v1/copilot/",
+        json={"query": "Valid query?", "documentIds": ["DOC-1", "   "]},
+    )
+    assert response_blank.status_code == 422
+
+    response_invalid_domain = client.post(
+        "/api/v1/copilot/",
+        json={"query": "Valid query?", "domain": "medical"},
+    )
+    assert response_invalid_domain.status_code == 422
+
+
+def test_copilot_academic_workflow_skips_temporal_filtering_and_forwards_document_ids(
+    monkeypatch,
+) -> None:
+    from app.core.prompts import ACADEMIC_COPILOT_SYSTEM_PROMPT
+    from app.services import copilot
+
+    retrieval_calls: list[dict[str, object]] = []
+    observed_prompt = ""
+    observed_system = ""
+    source_text = (
+        "Scaled Dot-Product Attention computes the dot products of the query with "
+        "all keys and divides each by sqrt(dk)."
+    )
+
+    def fake_search_hybrid(db, query, **kwargs):
+        retrieval_calls.append({"query": query, **kwargs})
+        return [
+            RetrievedPassage(
+                document_id="PAPER-1",
+                document_title="attention-is-all-you-need",
+                jurisdiction=None,
+                page_number=4,
+                section_reference="3.2.1 Scaled Dot-Product Attention",
+                content=source_text,
+                source_page_text=source_text,
+                relevance_score=0.95,
+                publication_date=None,
+                commencement_date=None,
+                effective_from=None,
+                effective_until=None,
+            )
+        ]
+
+    app.dependency_overrides[get_db] = lambda: None
+    monkeypatch.setattr(copilot, "search_hybrid", fake_search_hybrid)
+
+    generated = CopilotModelOutput(
+        assumedDateUsed="2026-12-03",
+        abstentionTriggered=False,
+        directStatutorySummary=(
+            "Scaled Dot-Product Attention divides query-key dot products by sqrt(dk)."
+        ),
+        contextualInference=(
+            "Scaling moderates dot-product magnitude before softmax normalization."
+        ),
+        citations=[
+            CopilotModelCitation(
+                evidenceIndex=1,
+                verbatimQuote="computes the dot products of the query with all keys",
+                roleInAnswer="States the dot-product calculation directly from the paper.",
+            )
+        ],
+        verificationNotice="Citations verified directly from the selected paper excerpt.",
+    )
+
+    def fake_generate(prompt, *, system_instruction, output_format):
+        nonlocal observed_prompt, observed_system
+        observed_prompt = prompt
+        observed_system = system_instruction
+        assert output_format == CopilotModelOutput.model_json_schema(by_alias=True)
+        return LLMGeneration(
+            model="qwen2.5:3b",
+            response=generated.model_dump_json(by_alias=True),
+        )
+
+    service = Mock()
+    service.generate = AsyncMock(side_effect=fake_generate)
+    app.dependency_overrides[get_ollama_service] = lambda: service
+
+    response = client.post(
+        "/api/v1/copilot/",
+        json={
+            "query": "How does scaled dot-product attention work?",
+            "assumedDate": "2026-12-03",
+            "domain": "academic",
+            "documentIds": ["PAPER-1"],
+        },
+    )
+
+    assert response.status_code == 200
+    assert retrieval_calls == [
+        {
+            "query": "How does scaled dot-product attention work?",
+            "as_of_date": None,
+            "document_ids": ["PAPER-1"],
+        }
+    ]
+    assert observed_system == ACADEMIC_COPILOT_SYSTEM_PROMPT
+    assert '"jurisdiction"' not in observed_prompt
+    assert '"commencementDate"' not in observed_prompt
+    assert '"effectiveFrom"' not in observed_prompt
+
+    payload = response.json()
+    assert set(payload.keys()) == {
+        "assumedDateUsed",
+        "abstentionTriggered",
+        "directStatutorySummary",
+        "contextualInference",
+        "citations",
+        "verificationNotice",
+    }
+    assert payload["abstentionTriggered"] is False
+    assert payload["citations"][0] == {
+        "documentId": "PAPER-1",
+        "documentTitle": "attention-is-all-you-need",
+        "section": "3.2.1 Scaled Dot-Product Attention",
+        "page": 4,
+        "verbatimQuote": "computes the dot products of the query with all keys",
+        "roleInAnswer": "States the dot-product calculation directly from the paper.",
+    }
+
+
+def test_copilot_legal_default_preserves_temporal_filtering_and_forwards_document_ids(
+    monkeypatch,
+) -> None:
+    from app.services import copilot
+
+    retrieval_calls: list[dict[str, object]] = []
+
+    def fake_search_hybrid(db, query, **kwargs):
+        retrieval_calls.append({"query": query, **kwargs})
+        return []
+
+    app.dependency_overrides[get_db] = lambda: None
+    monkeypatch.setattr(copilot, "search_hybrid", fake_search_hybrid)
+    service = Mock()
+    service.generate = AsyncMock()
+    app.dependency_overrides[get_ollama_service] = lambda: service
+
+    response = client.post(
+        "/api/v1/copilot/",
+        json={
+            "query": "What notice period applies?",
+            "assumedDate": "2025-09-15",
+            "documentIds": ["LEGAL-DOC-1"],
+        },
+    )
+
+    assert response.status_code == 200
+    assert retrieval_calls == [
+        {
+            "query": "What notice period applies?",
+            "as_of_date": date(2025, 9, 15),
+            "document_ids": ["LEGAL-DOC-1"],
+        }
+    ]
+    assert response.json()["abstentionTriggered"] is True
+    assert "legal documents" in response.json()["directStatutorySummary"]
+    service.generate.assert_not_awaited()
+
+
+def test_copilot_academic_empty_retrieval_uses_academic_abstention_notice(
+    monkeypatch,
+) -> None:
+    from app.services import copilot
+
+    app.dependency_overrides[get_db] = lambda: None
+    monkeypatch.setattr(copilot, "search_hybrid", lambda *_args, **_kwargs: [])
+    service = Mock()
+    service.generate = AsyncMock()
+    app.dependency_overrides[get_ollama_service] = lambda: service
+
+    response = client.post(
+        "/api/v1/copilot/",
+        json={
+            "query": "What does the paper say about unrelated forms?",
+            "domain": "academic",
+        },
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["abstentionTriggered"] is True
+    assert payload["citations"] == []
+    assert "academic documents" in payload["directStatutorySummary"]
+    assert "legal advice" not in payload["verificationNotice"].lower()
+    service.generate.assert_not_awaited()
+
+
+def test_copilot_rejects_spliced_table_metrics_with_altered_numbers(monkeypatch) -> None:
+    from app.services import copilot
+
+    source_text = (
+        "Transformer (big) 28.4 41.8 2.3 · 1019\n"
+        "On the WMT 2014 English-to-German translation task, the big transformer model "
+        "(Transformer (big) in Table 2) outperforms the best previously reported models "
+        "(including ensembles) by more than 2.0 BLEU, establishing a new state-of-the-art "
+        "BLEU score of 28.4."
+    )
+    app.dependency_overrides[get_db] = lambda: None
+    monkeypatch.setattr(
+        copilot,
+        "search_hybrid",
+        lambda *_args, **_kwargs: [
+            RetrievedPassage(
+                document_id="PAPER-1",
+                document_title="attention-is-all-you-need",
+                jurisdiction=None,
+                page_number=8,
+                section_reference="6.1 Machine Translation",
+                content=source_text,
+                source_page_text=source_text,
+                relevance_score=0.95,
+                publication_date=None,
+                commencement_date=None,
+                effective_from=None,
+                effective_until=None,
+            )
+        ],
+    )
+    bad_output = CopilotModelOutput(
+        assumedDateUsed="2026-12-03",
+        abstentionTriggered=False,
+        directStatutorySummary="The Transformer big model scored 28.4 BLEU.",
+        contextualInference="It outperformed prior ensembles on EN-DE.",
+        citations=[
+            CopilotModelCitation(
+                evidenceIndex=1,
+                verbatimQuote=(
+                    "Transformer (big) 28.4 41.8 2.3 · 1019 1.2 · 1021 "
+                    "outperforms the best previously reported models by more than 2.0 BLEU."
+                ),
+                roleInAnswer="Reports EN-DE BLEU performance.",
+            )
+        ],
+        verificationNotice="Citations verified.",
+    )
+    service = Mock()
+    service.generate = AsyncMock(
+        return_value=LLMGeneration(
+            model="qwen2.5:3b", response=bad_output.model_dump_json(by_alias=True)
+        )
+    )
+    app.dependency_overrides[get_ollama_service] = lambda: service
+
+    response = client.post(
+        "/api/v1/copilot/",
+        json={
+            "query": "What were the results of the English-to-German translation experiments?",
+            "domain": "academic",
+        },
+    )
+
+    assert response.status_code == 502
+
+

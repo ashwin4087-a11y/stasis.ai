@@ -1,3 +1,7 @@
+import logging
+import re
+import time
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
 
@@ -7,6 +11,82 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.db.models import DocumentChunkModel, DocumentModel, DocumentPageModel
 from app.services.embeddings import embed_texts, rerank
+
+logger = logging.getLogger(__name__)
+
+_KEYWORD_TOKEN_PATTERN = re.compile(r"[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*")
+# Keep negations (not, no, nor, neither, never, without, unless, except)
+# and legal modals/identifiers (shall, must, may, section, rule, act) intact.
+_STOPWORDS = frozenset(
+    {
+        "a",
+        "about",
+        "am",
+        "an",
+        "and",
+        "are",
+        "as",
+        "at",
+        "be",
+        "been",
+        "being",
+        "by",
+        "did",
+        "do",
+        "does",
+        "for",
+        "from",
+        "had",
+        "has",
+        "have",
+        "how",
+        "in",
+        "into",
+        "is",
+        "it",
+        "its",
+        "of",
+        "on",
+        "or",
+        "that",
+        "the",
+        "their",
+        "them",
+        "there",
+        "these",
+        "they",
+        "this",
+        "those",
+        "to",
+        "was",
+        "were",
+        "what",
+        "when",
+        "where",
+        "which",
+        "who",
+        "whom",
+        "whose",
+        "why",
+        "will",
+        "with",
+        "would",
+    }
+)
+
+
+def build_keyword_query(query: str) -> str:
+    """Build an OR-joined websearch query while preserving negations and section numbers."""
+    raw_tokens = _KEYWORD_TOKEN_PATTERN.findall(query.lower())
+    if not raw_tokens:
+        return ""
+    filtered = [
+        token
+        for token in raw_tokens
+        if token not in _STOPWORDS and (len(token) > 1 or token.isdigit())
+    ]
+    selected = list(dict.fromkeys(filtered or raw_tokens))
+    return " OR ".join(selected)
 
 
 @dataclass(frozen=True)
@@ -43,16 +123,15 @@ def search_hybrid(
     *,
     limit: int | None = None,
     as_of_date: date | None = None,
+    document_ids: Sequence[str] | None = None,
 ) -> list[RetrievedPassage]:
     if not query.strip():
         return []
 
-    candidate_limit = settings.RETRIEVAL_CANDIDATES
-    query_vector = embed_texts([query])[0]
-    distance_expression = DocumentChunkModel.embedding.cosine_distance(query_vector)
-    date_filters = []
+    total_start = time.perf_counter()
+    filters = []
     if as_of_date:
-        date_filters.extend(
+        filters.extend(
             [
                 or_(
                     DocumentModel.publication_date.is_(None),
@@ -73,6 +152,21 @@ def search_hybrid(
             ]
         )
 
+    if document_ids is not None:
+        normalized_doc_ids = list(
+            dict.fromkeys(doc_id.strip() for doc_id in document_ids if doc_id.strip())
+        )
+        if not normalized_doc_ids:
+            return []
+        filters.append(DocumentModel.id.in_(normalized_doc_ids))
+
+    candidate_limit = settings.RETRIEVAL_CANDIDATES
+    embed_start = time.perf_counter()
+    query_vector = embed_texts([query])[0]
+    embed_ms = (time.perf_counter() - embed_start) * 1000.0
+    distance_expression = DocumentChunkModel.embedding.cosine_distance(query_vector)
+
+    semantic_start = time.perf_counter()
     semantic_rows = (
         db.query(
             DocumentChunkModel,
@@ -82,25 +176,32 @@ def search_hybrid(
         )
         .join(DocumentPageModel, DocumentPageModel.id == DocumentChunkModel.page_id)
         .join(DocumentModel, DocumentModel.id == DocumentPageModel.document_id)
-        .filter(*date_filters)
+        .filter(*filters)
         .filter(distance_expression <= settings.SEMANTIC_DISTANCE_THRESHOLD)
         .order_by(distance_expression.asc())
         .limit(candidate_limit)
         .all()
     )
+    semantic_ms = (time.perf_counter() - semantic_start) * 1000.0
 
-    text_query = func.plainto_tsquery("simple", query)
-    text_rank = func.ts_rank_cd(DocumentChunkModel.search_vector, text_query)
-    keyword_rows = (
-        db.query(DocumentChunkModel, DocumentPageModel, DocumentModel)
-        .join(DocumentPageModel, DocumentPageModel.id == DocumentChunkModel.page_id)
-        .join(DocumentModel, DocumentModel.id == DocumentPageModel.document_id)
-        .filter(*date_filters)
-        .filter(DocumentChunkModel.search_vector.op("@@")(text_query))
-        .order_by(text_rank.desc())
-        .limit(candidate_limit)
-        .all()
-    )
+    keyword_start = time.perf_counter()
+    keyword_query = build_keyword_query(query)
+    if keyword_query:
+        text_query = func.websearch_to_tsquery("simple", keyword_query)
+        text_rank = func.ts_rank_cd(DocumentChunkModel.search_vector, text_query)
+        keyword_rows = (
+            db.query(DocumentChunkModel, DocumentPageModel, DocumentModel)
+            .join(DocumentPageModel, DocumentPageModel.id == DocumentChunkModel.page_id)
+            .join(DocumentModel, DocumentModel.id == DocumentPageModel.document_id)
+            .filter(*filters)
+            .filter(DocumentChunkModel.search_vector.op("@@")(text_query))
+            .order_by(text_rank.desc())
+            .limit(candidate_limit)
+            .all()
+        )
+    else:
+        keyword_rows = []
+    keyword_ms = (time.perf_counter() - keyword_start) * 1000.0
 
     chunks_by_id: dict[
         str, tuple[DocumentChunkModel, DocumentPageModel, DocumentModel]
@@ -122,13 +223,31 @@ def search_hybrid(
 
     fused_rows = [chunks_by_id[chunk_id] for chunk_id, _ in fused]
     passages = [chunk.content for chunk, _page, _document in fused_rows]
+    rerank_start = time.perf_counter()
     rerank_scores = rerank(query, passages)
+    rerank_ms = (time.perf_counter() - rerank_start) * 1000.0
     ordered = sorted(
         zip(fused_rows, rerank_scores, strict=True),
         key=lambda item: item[1],
         reverse=True,
     )
+    filtered_ordered = [
+        item for item in ordered if item[1] >= settings.RERANK_MIN_SCORE
+    ]
     result_limit = limit if limit is not None else settings.TOP_K_PROVISIONS
+    selected_rows = filtered_ordered[:result_limit]
+    total_ms = (time.perf_counter() - total_start) * 1000.0
+    logger.info(
+        "hybrid_retrieval_timing embed_ms=%.1f semantic_ms=%.1f keyword_ms=%.1f "
+        "rerank_ms=%.1f total_ms=%.1f candidates=%d results=%d",
+        embed_ms,
+        semantic_ms,
+        keyword_ms,
+        rerank_ms,
+        total_ms,
+        len(fused_rows),
+        len(selected_rows),
+    )
     return [
         RetrievedPassage(
             document_id=document.id,
@@ -144,5 +263,5 @@ def search_hybrid(
             effective_from=document.effective_from,
             effective_until=document.effective_until,
         )
-        for (chunk, page, document), score in ordered[:result_limit]
+        for (chunk, page, document), score in selected_rows
     ]

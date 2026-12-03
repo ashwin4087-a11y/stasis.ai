@@ -2,7 +2,10 @@
 
 Base path: `/api/v1`. Pydantic schemas reject unknown input fields and expose
 camel-case JSON names where those names are part of the frontend contract.
-There is no authentication or authorization layer in the current prototype.
+When `STASIS_API_TOKEN` is set, all `/api/v1/*` business routers require the
+`X-Stasis-Api-Key` header (checked in constant time; `/health` and
+`/api/v1/health` remain public). When `STASIS_API_TOKEN` is empty, local requests
+work without the header.
 
 ## System and document endpoints
 
@@ -12,7 +15,7 @@ There is no authentication or authorization layer in the current prototype.
 | `GET /api/v1/health` | PostgreSQL and pgvector probe; returns `degraded` if unavailable. |
 | `GET /api/v1/documents/` | List persisted document metadata. Requires database. |
 | `GET /api/v1/documents/{document_id}/chunks` | Return ordered stored passages. Requires database; unknown ID returns 404. |
-| `POST /api/v1/documents/upload` | Multipart PDF plus optional jurisdiction/date metadata; returns document and chunks. |
+| `POST /api/v1/documents/upload` | Multipart PDF plus optional `domain` (`legal` default or `academic`) and jurisdiction/date metadata; returns document and chunks. |
 
 Upload validation returns 415 for non-PDF extension/signature, 413 when the
 configured size limit is exceeded, 422 for invalid/password-protected or
@@ -23,15 +26,18 @@ database failures. Only text-based PDFs are supported; there is no OCR.
 
 ### `POST /api/v1/copilot/`
 
-Request: `query`, optional ISO `assumedDate` (defaults to the current date in
-the configured `DEFAULT_TIMEZONE`), and up to six conversation-history entries. The API retrieves
-evidence from PostgreSQL; it does not accept a client-supplied legal corpus.
+Request: `query`, optional `domain` (`"legal"` default or `"academic"`), optional
+`documentIds` (`document_ids` alias) list, optional ISO `assumedDate` (defaults to
+the current date in `DEFAULT_TIMEZONE`), and up to six conversation-history
+entries. The API retrieves evidence from PostgreSQL; it does not accept a
+client-supplied corpus.
 
 Response: assumed date, abstention flag, direct summary, contextual inference,
-verified citations, and a verification notice. No retrieved evidence causes
-an explicit abstention without a Gemini call. Non-abstaining model responses
-must include verifiable citations. Missing DB/model configuration returns
-503; invalid model output/quotes return 502.
+verified citations, and a verification notice. No retrieved evidence causes an
+explicit abstention without an Ollama call. Non-abstaining model responses must
+include verifiable citations grounded against selected passages and extracted
+source pages. Missing DB/model configuration returns 503; Ollama outages/timeouts
+return 503/504; invalid model output or unverified quotes return 502.
 
 ### `POST /api/v1/claims/extract`
 

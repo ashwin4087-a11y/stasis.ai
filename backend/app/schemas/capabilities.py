@@ -6,6 +6,7 @@ from zoneinfo import ZoneInfo
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.core.config import settings
+from app.core.domains import DomainName
 
 
 def _local_today() -> str:
@@ -22,6 +23,10 @@ class CopilotRequest(APIModel):
     conversation_history: list[dict[str, str]] = Field(
         default_factory=list, alias="conversationHistory", max_length=6
     )
+    domain: DomainName = "legal"
+    document_ids: list[str] | None = Field(
+        default=None, alias="documentIds", max_length=50
+    )
 
     @field_validator("assumed_date")
     @classmethod
@@ -31,6 +36,20 @@ class CopilotRequest(APIModel):
         except ValueError as exc:
             raise ValueError("assumedDate must be a valid ISO date (YYYY-MM-DD).") from exc
 
+    @field_validator("document_ids")
+    @classmethod
+    def validate_document_ids(cls, value: list[str] | None) -> list[str] | None:
+        if value is None:
+            return None
+        cleaned: list[str] = []
+        for item in value:
+            doc_id = item.strip()
+            if not doc_id:
+                raise ValueError("documentIds entries cannot be blank.")
+            if doc_id not in cleaned:
+                cleaned.append(doc_id)
+        return cleaned
+
 
 class CopilotCitation(APIModel):
     document_id: str = Field(alias="documentId")
@@ -39,6 +58,36 @@ class CopilotCitation(APIModel):
     page: int = Field(ge=1)
     verbatim_quote: str = Field(alias="verbatimQuote", min_length=1)
     role_in_answer: str = Field(alias="roleInAnswer")
+
+
+class CopilotModelCitation(APIModel):
+    evidence_index: int = Field(
+        alias="evidenceIndex",
+        ge=1,
+        description="1-based evidenceIndex of the single evidence block containing the quote.",
+    )
+    verbatim_quote: str = Field(
+        alias="verbatimQuote",
+        min_length=1,
+        max_length=300,
+        description=(
+            "Exact verbatim complete sentence from one contiguous prose location in that "
+            "evidence block's text, maximum 300 characters; never splice table cells or repeat phrases."
+        ),
+    )
+    role_in_answer: str = Field(
+        alias="roleInAnswer",
+        description="One concise sentence explaining the claim supported by this quotation.",
+    )
+
+
+class CopilotModelOutput(APIModel):
+    assumed_date_used: str = Field(alias="assumedDateUsed")
+    abstention_triggered: bool = Field(alias="abstentionTriggered")
+    direct_statutory_summary: str = Field(alias="directStatutorySummary")
+    contextual_inference: str = Field(alias="contextualInference")
+    citations: list[CopilotModelCitation]
+    verification_notice: str = Field(alias="verificationNotice")
 
 
 class CopilotResponse(APIModel):

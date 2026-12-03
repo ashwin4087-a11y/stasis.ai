@@ -10,16 +10,12 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.core.domains import DomainName, get_domain_profile
 from app.core.errors import DuplicateDocumentError, FileStorageError, InvalidPDFError
 from app.db.models import DocumentChunkModel, DocumentModel, DocumentPageModel
 from app.services.embeddings import embed_texts
 
 logger = logging.getLogger(__name__)
-_SECTION_PATTERN = re.compile(
-    r"^\s*((?:section|sec\.?|rule|regulation|article|clause|part|chapter)"
-    r"\s+[0-9A-Za-z]+(?:\s*\([^)]+\))*)(?=\s|[:.,;]|$)",
-    re.IGNORECASE,
-)
 
 
 @dataclass(frozen=True)
@@ -66,7 +62,10 @@ def _split_long_text(text: str, max_chars: int) -> list[str]:
 
 def extract_pdf_chunks(
     pdf_bytes: bytes,
+    *,
+    domain: DomainName = "legal",
 ) -> tuple[int, list[ExtractedPage], list[ExtractedChunk]]:
+    profile = get_domain_profile(domain)
     try:
         import fitz
 
@@ -82,36 +81,57 @@ def extract_pdf_chunks(
             page = document.load_page(page_index)
             page_text = page.get_text("text")
             pages.append(ExtractedPage(page_number, page_text))
-            page_chunks: list[str] = []
+            page_chunks: list[tuple[str | None, str]] = []
             current: list[str] = []
             current_length = 0
-            for line in page_text.splitlines():
-                line = line.strip()
+
+            def _flush_current() -> None:
+                nonlocal current, current_length
+                if current:
+                    page_chunks.append((section_reference, " ".join(current)))
+                    current = []
+                    current_length = 0
+
+            raw_lines = [raw.strip() for raw in page_text.splitlines()]
+            skip_next_heading = False
+            for line_index, line in enumerate(raw_lines):
                 if not line:
-                    if current:
-                        page_chunks.append(" ".join(current))
-                        current = []
-                        current_length = 0
+                    _flush_current()
+                    skip_next_heading = False
                     continue
-                heading = _SECTION_PATTERN.match(line)
+                next_line = (
+                    raw_lines[line_index + 1]
+                    if line_index + 1 < len(raw_lines)
+                    else None
+                )
+                if skip_next_heading:
+                    heading = None
+                    skip_next_heading = False
+                else:
+                    heading = profile.detect_heading(line, next_line or None)
+                    if (
+                        heading
+                        and next_line
+                        and profile.detect_heading(line, None) is None
+                    ):
+                        # Split two-line heading consumed next_line; do not flush/re-match it.
+                        skip_next_heading = True
                 if heading:
-                    section_reference = heading.group(1).strip()
+                    _flush_current()
+                    section_reference = heading
                 for fragment in _split_long_text(line, settings.MAX_CHUNK_CHARS):
                     if current and current_length + len(fragment) + 1 > settings.MAX_CHUNK_CHARS:
-                        page_chunks.append(" ".join(current))
-                        current = []
-                        current_length = 0
+                        _flush_current()
                     current.append(fragment)
                     current_length += len(fragment) + (1 if current_length else 0)
-            if current:
-                page_chunks.append(" ".join(current))
+            _flush_current()
 
-            for content in page_chunks:
+            for chunk_section, content in page_chunks:
                 if content.strip():
                     chunks.append(
                         ExtractedChunk(
                             page_number=page_number,
-                            section_reference=section_reference,
+                            section_reference=chunk_section,
                             content=content.strip(),
                             chunk_index=len(chunks),
                         )
@@ -135,13 +155,14 @@ def ingest_pdf(
     *,
     original_filename: str,
     pdf_bytes: bytes,
+    domain: DomainName = "legal",
     jurisdiction: str | None = None,
     publication_date: date | None = None,
     commencement_date: date | None = None,
     effective_from: date | None = None,
     effective_until: date | None = None,
 ) -> DocumentModel:
-    page_count, pages, chunks = extract_pdf_chunks(pdf_bytes)
+    page_count, pages, chunks = extract_pdf_chunks(pdf_bytes, domain=domain)
     checksum = hashlib.sha256(pdf_bytes).hexdigest()
     if db.query(DocumentModel).filter_by(sha256_checksum=checksum).first():
         raise DuplicateDocumentError("This PDF has already been ingested.")

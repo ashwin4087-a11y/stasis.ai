@@ -8,6 +8,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.core.config import settings
 from app.core.database import get_db
+from app.core.domains import DomainName
 from app.core.errors import (
     DuplicateDocumentError,
     FileStorageError,
@@ -54,6 +55,7 @@ def list_document_chunks(
 @router.post("/upload", response_model=DocumentUploadResponse, status_code=201)
 async def upload_document(
     file: UploadFile = File(...),
+    domain: DomainName = Form(default="legal"),
     jurisdiction: str | None = Form(default=None, max_length=128),
     publication_date: date | None = Form(default=None),
     commencement_date: date | None = Form(default=None),
@@ -81,6 +83,7 @@ async def upload_document(
             db,
             original_filename=filename,
             pdf_bytes=pdf_bytes,
+            domain=domain,
             jurisdiction=jurisdiction,
             publication_date=publication_date,
             commencement_date=commencement_date,

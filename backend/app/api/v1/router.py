@@ -1,4 +1,4 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 from app.api.v1.routes import (
     agent_workflow,
     analysis,
@@ -9,6 +9,7 @@ from app.api.v1.routes import (
     policy_audit,
 )
 from app.core.database import verify_postgres_connection
+from app.core.security import require_api_key
 
 api_router = APIRouter()
 
@@ -36,14 +37,47 @@ async def v1_health_check() -> dict:
     }
 
 
-api_router.include_router(documents.router, prefix="/documents", tags=["documents"])
-api_router.include_router(analysis.router, prefix="/analysis", tags=["analysis"])
-api_router.include_router(claims.router, prefix="/claims", tags=["claims"])
-api_router.include_router(findings.router, prefix="/findings", tags=["findings"])
-api_router.include_router(copilot.router, prefix="/copilot", tags=["copilot"])
+_PROTECTED_DEPS = [Depends(require_api_key)]
+
 api_router.include_router(
-    policy_audit.router, prefix="/policy-audit", tags=["policy-audit"]
+    documents.router,
+    prefix="/documents",
+    tags=["documents"],
+    dependencies=_PROTECTED_DEPS,
 )
 api_router.include_router(
-    agent_workflow.router, prefix="/agent-workflow", tags=["agent-workflow"]
+    analysis.router,
+    prefix="/analysis",
+    tags=["analysis"],
+    dependencies=_PROTECTED_DEPS,
+)
+api_router.include_router(
+    claims.router,
+    prefix="/claims",
+    tags=["claims"],
+    dependencies=_PROTECTED_DEPS,
+)
+api_router.include_router(
+    findings.router,
+    prefix="/findings",
+    tags=["findings"],
+    dependencies=_PROTECTED_DEPS,
+)
+api_router.include_router(
+    copilot.router,
+    prefix="/copilot",
+    tags=["copilot"],
+    dependencies=_PROTECTED_DEPS,
+)
+api_router.include_router(
+    policy_audit.router,
+    prefix="/policy-audit",
+    tags=["policy-audit"],
+    dependencies=_PROTECTED_DEPS,
+)
+api_router.include_router(
+    agent_workflow.router,
+    prefix="/agent-workflow",
+    tags=["agent-workflow"],
+    dependencies=_PROTECTED_DEPS,
 )

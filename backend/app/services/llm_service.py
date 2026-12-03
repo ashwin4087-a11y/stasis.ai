@@ -1,10 +1,14 @@
 """Asynchronous local inference through the Ollama generate API."""
 
 from dataclasses import dataclass
+import logging
+import time
 
 import httpx
 
 from app.core.config import Settings, settings
+
+logger = logging.getLogger(__name__)
 
 
 class OllamaError(Exception):
@@ -55,12 +59,18 @@ class OllamaLLMService:
             "model": self._config.OLLAMA_MODEL,
             "prompt": prompt,
             "stream": False,
+            "options": {
+                "temperature": self._config.OLLAMA_TEMPERATURE,
+                "num_ctx": self._config.OLLAMA_NUM_CTX,
+                "seed": self._config.OLLAMA_SEED,
+            },
         }
         if system_instruction is not None:
             request_body["system"] = system_instruction
         if output_format is not None:
             request_body["format"] = output_format
 
+        start_time = time.perf_counter()
         try:
             async with httpx.AsyncClient(
                 timeout=self._config.OLLAMA_TIMEOUT_SECONDS,
@@ -72,6 +82,7 @@ class OllamaLLMService:
         except httpx.RequestError as exc:
             raise OllamaUnavailableError("Ollama service is unavailable.") from exc
 
+        http_ms = (time.perf_counter() - start_time) * 1000.0
         try:
             response.raise_for_status()
         except httpx.HTTPStatusError as exc:
@@ -89,6 +100,21 @@ class OllamaLLMService:
         generated_text = payload.get("response") if isinstance(payload, dict) else None
         if not isinstance(generated_text, str) or not generated_text.strip():
             raise OllamaResponseError("Ollama returned an invalid response.")
+
+        load_ms = (payload.get("load_duration") or 0) / 1_000_000.0
+        prompt_eval_ms = (payload.get("prompt_eval_duration") or 0) / 1_000_000.0
+        eval_ms = (payload.get("eval_duration") or 0) / 1_000_000.0
+        logger.info(
+            "ollama_generate_timing model=%s http_ms=%.1f load_ms=%.1f "
+            "prompt_eval_ms=%.1f eval_ms=%.1f prompt_tokens=%s eval_tokens=%s",
+            self._config.OLLAMA_MODEL,
+            http_ms,
+            load_ms,
+            prompt_eval_ms,
+            eval_ms,
+            payload.get("prompt_eval_count"),
+            payload.get("eval_count"),
+        )
 
         return LLMGeneration(
             model=self._config.OLLAMA_MODEL,

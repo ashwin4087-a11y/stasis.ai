@@ -79,3 +79,9 @@ def rerank(query: str, passages: list[str]) -> list[float]:
     if len(result) != len(passages):
         raise ModelOutputError("Cross-encoder returned an unexpected number of scores.")
     return [float(score) for score in result]
+
+
+def warmup_local_models() -> None:
+    """Eagerly load local embedding and cross-encoder models when enabled."""
+    _embedding_model()
+    _cross_encoder()

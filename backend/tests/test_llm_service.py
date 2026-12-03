@@ -27,6 +27,7 @@ def test_generate_sends_configured_model_and_returns_response() -> None:
             "model": "qwen2.5:7b",
             "prompt": "Explain an offer.",
             "stream": False,
+            "options": {"temperature": 0.0, "num_ctx": 8192, "seed": 42},
         }
         return httpx.Response(
             200,
@@ -53,6 +54,7 @@ def test_generate_includes_optional_system_instruction_and_json_schema() -> None
             "model": "qwen2.5:3b",
             "prompt": "Answer using the evidence.",
             "stream": False,
+            "options": {"temperature": 0.1, "num_ctx": 4096, "seed": 7},
             "system": "Use only the supplied evidence.",
             "format": output_schema,
         }
@@ -61,7 +63,13 @@ def test_generate_includes_optional_system_instruction_and_json_schema() -> None
             json={"model": "qwen2.5:3b", "response": '{"answer":"supported"}'},
         )
 
-    service = make_service(handler, OLLAMA_MODEL="qwen2.5:3b")
+    service = make_service(
+        handler,
+        OLLAMA_MODEL="qwen2.5:3b",
+        OLLAMA_TEMPERATURE=0.1,
+        OLLAMA_NUM_CTX=4096,
+        OLLAMA_SEED=7,
+    )
 
     result = asyncio.run(
         service.generate(

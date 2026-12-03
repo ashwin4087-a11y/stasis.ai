@@ -1,9 +1,11 @@
+from contextlib import asynccontextmanager
 import logging
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.exc import SQLAlchemyError
+from starlette.concurrency import run_in_threadpool
 
 from app.core.config import settings
 from app.core.errors import (
@@ -14,15 +16,25 @@ from app.core.errors import (
 )
 from app.core.logging import setup_logging
 from app.api.v1.router import api_router
+from app.services.embeddings import warmup_local_models
 
 setup_logging()
 logger = logging.getLogger(__name__)
+
+
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    if settings.PRELOAD_LOCAL_MODELS:
+        await run_in_threadpool(warmup_local_models)
+    yield
+
 
 app = FastAPI(
     title=settings.PROJECT_NAME,
     version=settings.VERSION,
     description="STASIS.ai Modular Monolith — Legal Intelligence & Regulatory Reasoning Engine",
     openapi_url=f"{settings.API_V1_STR}/openapi.json",
+    lifespan=_lifespan,
 )
 
 app.add_middleware(
