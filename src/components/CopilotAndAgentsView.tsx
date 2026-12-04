@@ -1,113 +1,102 @@
-import React, { useState } from 'react';
-import { LegalDocument } from '../types/stasis';
+import React, { useEffect, useRef, useState } from 'react';
 import {
-  ViewPreviewState,
-  WorkspaceStateToolbar,
-  WorkspaceSkeleton,
-  WorkspaceEmptyState,
-  WorkspaceErrorState,
-  getDocumentVersionById,
-} from './shared/WorkspaceStates';
+  LegalDocument,
+  ResearchCollection,
+  ResearchDomain,
+} from '../types/stasis';
+import { getDocumentVersionById } from './shared/WorkspaceStates';
 import { WarningCircle, CheckCircle } from '@phosphor-icons/react';
 import {
   CopilotCitation,
   stasisApi,
 } from '../lib/api';
+import { resolveSelectedCitationForResponse } from '../lib/copilotCitationState';
 
 interface CopilotAndAgentsViewProps {
   documents: LegalDocument[];
+  collections: ResearchCollection[];
+  activeCollectionId: string | null;
+  onSelectCollection: (collectionId: string | null) => void;
 }
 
 interface CopilotExchange {
   id: string;
   question: string;
+  domain: ResearchDomain;
   assumedDateUsed: string;
   abstentionTriggered: boolean;
   directStatutorySummary: string;
   contextualInference: string;
   citations: CopilotCitation[];
   verificationNotice: string;
+  isSample?: boolean;
+}
+
+interface CachedChunk {
+  id: string;
+  page_number: number;
+  section_reference: string | null;
+  content: string;
+}
+
+type ChunkCacheEntry =
+  | { status: 'loading'; chunks: CachedChunk[] }
+  | { status: 'loaded'; chunks: CachedChunk[] }
+  | { status: 'unavailable'; chunks: CachedChunk[]; error: string };
+
+function findWhitespaceMatchRange(
+  passage: string,
+  quote: string
+): { start: number; end: number } | null {
+  const words = quote.trim().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return null;
+  const escaped = words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  try {
+    const match = new RegExp(escaped.join('\\s+')).exec(passage);
+    if (!match) return null;
+    return { start: match.index, end: match.index + match[0].length };
+  } catch {
+    return null;
+  }
+}
+
+function getLocalIsoDate(): string {
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, '0');
+  const day = String(now.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
 }
 
 export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
   documents,
+  collections,
+  activeCollectionId,
+  onSelectCollection,
 }) => {
-  const [viewState, setViewState] = useState<ViewPreviewState>('ready');
+  const uploadedDocuments = documents.filter(
+    (doc) => doc.type === 'Uploaded PDF'
+  );
+  const initialCollection =
+    collections.find((col) => col.id === activeCollectionId) || null;
+
   const [activeMode, setActiveMode] = useState<'copilot' | 'agents'>('copilot');
-  const [assumedDate, setAssumedDate] = useState<string>('2025-09-15');
+  const [selectedDomain, setSelectedDomain] = useState<ResearchDomain>(
+    initialCollection?.domain ?? 'legal'
+  );
+  const [selectedDocumentIds, setSelectedDocumentIds] = useState<string[]>(
+    initialCollection ? initialCollection.documentIds : []
+  );
+  const [assumedDate, setAssumedDate] = useState<string>(getLocalIsoDate);
   const [queryInput, setQueryInput] = useState<string>('');
   const [isQuerying, setIsQuerying] = useState<boolean>(false);
   const [queryError, setQueryError] = useState<string | null>(null);
+  const [chunkCache, setChunkCache] = useState<Record<string, ChunkCacheEntry>>({});
+  const requestedChunkDocsRef = useRef<Set<string>>(new Set());
   const [selectedCitation, setSelectedCitation] =
-    useState<CopilotCitation | null>({
-      documentId: 'DOC-003',
-      documentTitle:
-        'Code on Wages (Central) Amendment Rules, 2025 (G.S.R. 412(E))',
-      section: 'Clause 2 (Amending Rule 51(1))',
-      page: 2,
-      verbatimQuote:
-        'In the Code on Wages (Central) Rules, 2024, in Rule 51, in sub-rule (1), for the words "within 30 days of the end of the financial year, i.e., on or before the 30th day of April", the words "within 45 days of the end of the financial year, i.e., on or before the 15th day of May" shall be substituted.',
-      roleInAnswer:
-        'Substitutes 30 day return filing deadline with 45 day deadline.',
-    });
+    useState<CopilotCitation | null>(null);
 
-  const [exchanges, setExchanges] = useState<CopilotExchange[]>([
-    {
-      id: 'EX-01',
-      question:
-        'Identify every obligation regarding Form IV annual returns affected by the uploaded documents, explain which deadline governs on 15 September 2025, and highlight any conflicting requirements.',
-      assumedDateUsed: '2025-09-15',
-      abstentionTriggered: false,
-      directStatutorySummary:
-        'Under Rule 51(1) of the Code on Wages (Central) Rules, 2024 [DOC-002 · v1.0 · Rule 51(1) · p. 34], registered establishments were originally required to file the Form IV annual unified return within 30 days of the end of the financial year (by 30 April). Clause 2 of the Code on Wages (Central) Amendment Rules, 2025 (G.S.R. 412(E)) [DOC-003 · v2.0 · Clause 2 · p. 2] substituted this deadline with 45 days (on or before 15 May). Pursuant to Commencement Notification S.O. 2891(E) [DOC-004 · v1.0 · Para 1 · p. 1], this 45 day deadline came into force on 1 August 2025. However, Departmental Enforcement Circular No. CLC/2025/Ret 09 issued on 5 September 2025 [DOC-005 · v1.0 · Para 3(b) · p. 2] directs Regional Labour Commissioners to issue automated show cause notices if Form IV is not uploaded within 15 days (by 15 April).',
-      contextualInference:
-        'As of the assumed query date (2025-09-15), G.S.R. 412(E) is actively in force (having commenced on 2025-08-01), meaning the operative statutory window is 45 days (15 May). Departmental Circular CLC/2025/Ret 09 stands in direct conflict with the amended Rule 51(1) by enforcing a 15 day trigger. Because an executive circular cannot override notified statutory rules under Section 67(1) of the Code on Wages, 2019 [DOC-001 · v1.0 · Sec 67(1) · p. 37], the 15 day circular requirement is classified as Potential contradiction detected.',
-      citations: [
-        {
-          documentId: 'DOC-002',
-          documentTitle: 'Code on Wages (Central) Rules, 2024',
-          section: 'Rule 51(1)',
-          page: 34,
-          verbatimQuote:
-            'Every registered establishment to which the Code applies shall submit an annual unified return electronically in Form-IV on the Shram Suvidha Portal within 30 days of the end of the financial year, i.e., on or before the 30th day of April every year.',
-          roleInAnswer:
-            'Establishes baseline 30 day return obligation effective 2024-04-01 to 2025-07-31.',
-        },
-        {
-          documentId: 'DOC-003',
-          documentTitle:
-            'Code on Wages (Central) Amendment Rules, 2025 (G.S.R. 412(E))',
-          section: 'Clause 2 (Amending Rule 51(1))',
-          page: 2,
-          verbatimQuote:
-            'In the Code on Wages (Central) Rules, 2024, in Rule 51, in sub-rule (1), for the words "within 30 days of the end of the financial year, i.e., on or before the 30th day of April", the words "within 45 days of the end of the financial year, i.e., on or before the 15th day of May" shall be substituted.',
-          roleInAnswer: 'Amends deadline from 30 days to 45 days.',
-        },
-        {
-          documentId: 'DOC-004',
-          documentTitle: 'Commencement Notification S.O. 2891(E)',
-          section: 'Paragraph 1',
-          page: 1,
-          verbatimQuote:
-            'In exercise of the powers conferred by sub-rule (2) of Rule 1 of the Code on Wages (Central) Amendment Rules, 2025 (G.S.R. 412(E)), the Central Government hereby appoints the 1st day of August, 2025 as the date on which the provisions of Clause 2 amending Rule 51(1) shall come into force.',
-          roleInAnswer:
-            'Brings the 45 day amendment into force on 2025-08-01.',
-        },
-        {
-          documentId: 'DOC-005',
-          documentTitle:
-            'Departmental Enforcement Circular No. CLC/2025/Ret-09',
-          section: 'Paragraph 3(b)',
-          page: 2,
-          verbatimQuote:
-            'All Regional Labour Commissioners (Central) are hereby directed to initiate automated show-cause notices against any registered establishment under Central sphere jurisdiction that fails to upload the Form-IV annual return within 15 days of the end of the financial year (i.e., by 15th April).',
-          roleInAnswer: 'Introduces conflicting 15 day enforcement deadline.',
-        },
-      ],
-      verificationNotice:
-        'Grounded Answer Verification Passed: All 4 citations verified verbatim against page indexed corpus. STASIS identifies potential inconsistencies and does not replace legal counsel.',
-    },
-  ]);
+  const [exchanges, setExchanges] = useState<CopilotExchange[]>([]);
 
   const [agentObjective, setAgentObjective] = useState<string>(
     'Audit standing orders worker headcount thresholds across Central Industrial Relations Code, 2020 and Tamil Nadu State Rules, verifying whether any sectoral exemptions apply.'
@@ -210,30 +199,128 @@ export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
     },
   });
 
+  useEffect(() => {
+    if (!activeCollectionId) return;
+    const matched = collections.find((col) => col.id === activeCollectionId);
+    if (!matched) return;
+    setSelectedDomain(matched.domain);
+    setSelectedDocumentIds(matched.documentIds);
+  }, [activeCollectionId, collections]);
+
+  useEffect(() => {
+    if (!selectedCitation) return;
+    const docId = selectedCitation.documentId;
+    const matchedDoc = documents.find((doc) => doc.id === docId);
+    if (matchedDoc && matchedDoc.provisions.length > 0) {
+      return;
+    }
+    if (requestedChunkDocsRef.current.has(docId)) {
+      return;
+    }
+
+    requestedChunkDocsRef.current.add(docId);
+    setChunkCache((prev) => ({
+      ...prev,
+      [docId]: { status: 'loading', chunks: [] },
+    }));
+
+    let active = true;
+    let settled = false;
+    void (async () => {
+      try {
+        const { items } = await stasisApi.getDocumentChunks(docId);
+        settled = true;
+        if (!active) return;
+        setChunkCache((prev) => ({
+          ...prev,
+          [docId]: { status: 'loaded', chunks: items },
+        }));
+      } catch (err) {
+        settled = true;
+        if (!active) return;
+        setChunkCache((prev) => ({
+          ...prev,
+          [docId]: {
+            status: 'unavailable',
+            chunks: [],
+            error:
+              err instanceof Error
+                ? err.message
+                : 'Source chunks are unavailable for this document.',
+          },
+        }));
+      }
+    })();
+
+    return () => {
+      active = false;
+      if (!settled) {
+        requestedChunkDocsRef.current.delete(docId);
+      }
+    };
+  }, [selectedCitation, documents]);
+
+  const handleSelectScopeCollection = (collectionId: string) => {
+    if (!collectionId) {
+      onSelectCollection(null);
+      setSelectedDocumentIds([]);
+      return;
+    }
+    const matched = collections.find((col) => col.id === collectionId);
+    onSelectCollection(collectionId);
+    if (matched) {
+      setSelectedDomain(matched.domain);
+      setSelectedDocumentIds(matched.documentIds);
+    }
+  };
+
+  const handleToggleScopeDocument = (docId: string) => {
+    if (activeCollectionId) {
+      onSelectCollection(null);
+    }
+    setSelectedDocumentIds((prev) =>
+      prev.includes(docId) ? prev.filter((id) => id !== docId) : [...prev, docId]
+    );
+  };
+
   const handleAskCopilot = async (questionText?: string) => {
     const q = (questionText ?? queryInput).trim();
     if (!q) {
       setQueryError(
-        'Enter a legal research question before submitting to the Grounded Copilot.'
+        'Enter a research question before submitting to the Grounded Copilot.'
       );
       return;
     }
     setIsQuerying(true);
     setQueryError(null);
 
+    const liveHistory = exchanges
+      .filter((exchange) => !exchange.isSample && exchange.domain === selectedDomain)
+      .slice(-2)
+      .map((exchange) => ({
+        question: exchange.question,
+        directStatutorySummary: exchange.directStatutorySummary,
+      }));
+    const scopedDocumentIds =
+      activeCollectionId !== null || selectedDocumentIds.length > 0
+        ? selectedDocumentIds
+        : undefined;
+
     try {
       const data = await stasisApi.askCopilot(
         q,
         assumedDate,
-        exchanges.slice(-2).map((exchange) => ({
-          question: exchange.question,
-          directStatutorySummary: exchange.directStatutorySummary,
-        }))
+        liveHistory,
+        {
+          domain: selectedDomain,
+          documentIds: scopedDocumentIds,
+        }
       );
 
       const newExchange: CopilotExchange = {
         id: `EX-0${exchanges.length + 1}`,
         question: q,
+        domain: selectedDomain,
         assumedDateUsed: data.assumedDateUsed,
         abstentionTriggered: data.abstentionTriggered,
         directStatutorySummary: data.directStatutorySummary,
@@ -243,9 +330,9 @@ export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
       };
 
       setExchanges((prev) => [...prev, newExchange]);
-      if (newExchange.citations.length > 0) {
-        setSelectedCitation(newExchange.citations[0]);
-      }
+      setSelectedCitation(
+        resolveSelectedCitationForResponse(newExchange.citations)
+      );
       setQueryInput('');
     } catch (err: any) {
       setQueryError(
@@ -285,13 +372,13 @@ export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
   return (
     <div className="space-y-6">
       {/* Header & Mode Switcher */}
-      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 pb-6 border-b border-[var(--border-subtle)]">
+      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 pb-5 border-b border-[var(--border-subtle)]">
         <div>
           <div className="caption-3 font-mono text-[var(--text-metadata)] mb-1">
-            CAPABILITIES 04 & 07 · GROUNDED RESEARCH & SINGLE-CALL STAGED ANALYSIS
+            RESEARCH COPILOT · EVIDENCE-GROUNDED Q&A
           </div>
           <h1 className="heading-4 text-[var(--text-primary)]">
-            Corpus-grounded research and staged legal analysis.
+            Ask grounded questions and inspect source passages.
           </h1>
         </div>
 
@@ -305,7 +392,7 @@ export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
                 : 'text-[var(--text-secondary)] hover:bg-[var(--surface-card-inset)]'
             }`}
           >
-            04. Grounded research copilot
+            Grounded Copilot
           </button>
           <button
             type="button"
@@ -316,338 +403,548 @@ export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
                 : 'text-[var(--text-secondary)] hover:bg-[var(--surface-card-inset)]'
             }`}
           >
-            07. Staged analysis (single model call)
+            Staged Analysis
           </button>
         </div>
       </div>
 
-      <WorkspaceStateToolbar
-        viewState={viewState}
-        onChangeState={setViewState}
-      />
+      {/* Primary Copilot Layout: Research Conversation (8 cols) + Permanent Citation Inspector (4 cols) */}
+      {activeMode === 'copilot' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {/* Conversation Centrepiece */}
+          <div className="lg:col-span-8 flex flex-col gap-4">
+            {/* Compact Scope Bar */}
+            <div className="p-4 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-2xl space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-3 caption-3 font-mono">
+                <div className="flex flex-wrap items-center gap-3">
+                  <label className="flex items-center gap-2 text-[var(--text-secondary)]">
+                    <span>Domain:</span>
+                    <select
+                      value={selectedDomain}
+                      onChange={(e) =>
+                        setSelectedDomain(e.target.value as ResearchDomain)
+                      }
+                      aria-label="Research domain"
+                      className="py-1 px-2.5 bg-[var(--surface-card-inset)] border border-[var(--border-subtle)] rounded-lg text-[var(--text-primary)]"
+                    >
+                      <option value="legal">Legal</option>
+                      <option value="academic">Academic</option>
+                    </select>
+                  </label>
 
-      {viewState === 'loading' && <WorkspaceSkeleton variant="copilot" />}
+                  <label className="flex items-center gap-2 text-[var(--text-secondary)]">
+                    <span>Collection:</span>
+                    <select
+                      value={activeCollectionId || ''}
+                      onChange={(e) =>
+                        handleSelectScopeCollection(e.target.value)
+                      }
+                      aria-label="Research collection scope"
+                      className="py-1 px-2.5 bg-[var(--surface-card-inset)] border border-[var(--border-subtle)] rounded-lg text-[var(--text-primary)]"
+                    >
+                      <option value="">All indexed documents</option>
+                      {collections.map((col) => (
+                        <option key={col.id} value={col.id}>
+                          {col.name} ({col.domain} · {col.documentIds.length})
+                        </option>
+                      ))}
+                    </select>
+                  </label>
 
-      {viewState === 'empty' && (
-        <WorkspaceEmptyState
-          title="No active research conversation in this session"
-          description="Ask a question across the uploaded Indian labour law collection or run a 5 stage agent audit with verbatim citation verification."
-          actionLabel="Load sample research exchange"
-          onAction={() => setViewState('ready')}
-        />
-      )}
-
-      {viewState === 'error' && (
-        <WorkspaceErrorState
-          title="Verification agent vetoed an ungrounded citation"
-          explanation="A candidate response referenced a provision substring that could not be matched verbatim against the uploaded PDF page text."
-          nextStep="Restore the verified research session or narrow the query to documents present in the repository."
-          onRetry={() => setViewState('ready')}
-        />
-      )}
-
-      {viewState === 'ready' && (
-        <>
-          {/* CAPABILITY 04: LEGAL RESEARCH COPILOT */}
-          {activeMode === 'copilot' && (
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-              {/* Conversation & Prompt Area */}
-              <div className="lg:col-span-8 space-y-4">
-                {/* Preset Blueprint Prompts & Temporal Context */}
-                <div className="p-6 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-3xl space-y-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="caption-3 font-mono text-[var(--text-metadata)]">
-                      GROUNDED ANSWER CONTRACT: EVERY CLAIM VERBATIM CITED ·
-                      ABSTAINS IF OUTSIDE CORPUS
+                  <label className="flex items-center gap-2 text-[var(--text-secondary)]">
+                    <span>
+                      {selectedDomain === 'academic'
+                        ? 'Query date:'
+                        : 'Effective date:'}
                     </span>
-                    <div className="flex items-center gap-2 caption-3 font-mono">
-                      <span className="text-[var(--text-secondary)]">
-                        Assumed temporal date:
+                    <input
+                      type="date"
+                      value={assumedDate}
+                      onChange={(e) => setAssumedDate(e.target.value)}
+                      aria-label="Assumed temporal date for research copilot"
+                      className="py-1 px-2.5 bg-[var(--surface-card-inset)] border border-[var(--border-subtle)] rounded-lg text-[var(--text-primary)]"
+                    />
+                  </label>
+                </div>
+
+                {exchanges.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setExchanges([]);
+                      setSelectedCitation(null);
+                      setQueryError(null);
+                    }}
+                    className="button-xsm py-1 px-2.5 text-[var(--text-secondary)] hover:text-[var(--text-primary)] bg-[var(--surface-card-inset)] border border-[var(--border-subtle)] rounded-lg cursor-pointer"
+                  >
+                    New session
+                  </button>
+                )}
+              </div>
+
+              {uploadedDocuments.length > 0 && (
+                <div className="space-y-1.5 pt-2 border-t border-[var(--border-subtle)]">
+                  <div className="caption-4 font-mono text-[var(--text-muted)]">
+                    Document scope ({selectedDocumentIds.length === 0 && !activeCollectionId ? 'searching all indexed PDFs' : `${selectedDocumentIds.length} selected`}):
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {uploadedDocuments.map((doc) => {
+                      const checked = selectedDocumentIds.includes(doc.id);
+                      return (
+                        <button
+                          key={doc.id}
+                          type="button"
+                          onClick={() => handleToggleScopeDocument(doc.id)}
+                          aria-pressed={checked}
+                          className={`caption-4 font-mono py-1 px-2.5 rounded-md border transition-colors cursor-pointer ${
+                            checked
+                              ? 'bg-[var(--surface-forest)] text-[var(--text-primary)] border-[var(--border-sand)]/50'
+                              : 'bg-[var(--surface-card-inset)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:border-[var(--text-metadata)]'
+                          }`}
+                        >
+                          {checked ? '✓ ' : '+ '}
+                          {doc.title} ({doc.id.slice(0, 8)})
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Research Conversation Feed */}
+            <div className="space-y-4">
+              {exchanges.length === 0 && !isQuerying && (
+                <div className="p-8 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-3xl space-y-5">
+                  <div className="space-y-1.5">
+                    <div className="caption-3 font-mono text-[var(--text-metadata)]">
+                      {selectedDomain === 'academic'
+                        ? 'ACADEMIC RESEARCH SESSION'
+                        : 'LEGAL RESEARCH SESSION'}
+                    </div>
+                    <h2 className="title-1 text-[var(--text-primary)]">
+                      Start a verified conversation with your scoped documents
+                    </h2>
+                    <p className="body-6 text-[var(--text-secondary)]">
+                      Every claim is grounded in retrieved document chunks and verified against extracted page text. When supporting evidence is missing, STASIS abstains instead of guessing.
+                    </p>
+                  </div>
+
+                  <div className="space-y-2">
+                    <div className="caption-4 font-mono text-[var(--text-muted)]">
+                      SUGGESTED STARTER QUESTIONS
+                    </div>
+                    <div className="flex flex-col gap-2">
+                      {(selectedDomain === 'academic'
+                        ? [
+                            'Why did the authors avoid recurrence in the Transformer architecture?',
+                            'How does scaled dot-product attention work?',
+                            'What BLEU score did the big Transformer model achieve on WMT 2014 English-to-German?',
+                          ]
+                        : [
+                            'What obligations and filing deadlines apply across the scoped legal documents?',
+                            'Which provisions govern on the selected effective date, and are there conflicting rules?',
+                            'What statutory penalties or exemptions are explicitly stated in the corpus?',
+                          ]
+                      ).map((sample, idx) => (
+                        <button
+                          key={idx}
+                          type="button"
+                          onClick={() => handleAskCopilot(sample)}
+                          disabled={isQuerying}
+                          className="text-left py-2.5 px-3.5 caption-2 bg-[var(--surface-card-inset)] hover:border-[var(--action-primary)] border border-[var(--border-subtle)] rounded-xl text-[var(--text-secondary)] hover:text-[var(--text-primary)] active:scale-[0.99] transition-[transform,opacity,border-color,color] duration-200 cursor-pointer"
+                        >
+                          {sample}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {exchanges.map((ex) => (
+                <div
+                  key={ex.id}
+                  className="p-6 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-3xl space-y-4"
+                >
+                  <div className="pb-4 border-b border-[var(--border-subtle)] flex items-start justify-between gap-4">
+                    <div>
+                      <div className="caption-3 font-mono text-[var(--text-metadata)]">
+                        {ex.domain.toUpperCase()} QUERY · DATE:{' '}
+                        {ex.assumedDateUsed}
+                      </div>
+                      <h2 className="title-1 text-[var(--text-primary)] mt-1">
+                        {ex.question}
+                      </h2>
+                    </div>
+                    {ex.abstentionTriggered && (
+                      <span className="caption-3 font-mono text-[var(--action-primary)] shrink-0">
+                        Insufficient evidence (Abstained)
                       </span>
-                      <input
-                        type="date"
-                        value={assumedDate}
-                        onChange={(e) => setAssumedDate(e.target.value)}
-                        aria-label="Assumed temporal date for research copilot"
-                        className="py-1 px-2 bg-[var(--surface-card-inset)] border border-[var(--border-subtle)] rounded-lg text-[var(--text-primary)]"
-                      />
+                    )}
+                  </div>
+
+                  <div className="space-y-3">
+                    <div className="p-4 bg-[var(--surface-card-inset)] border border-[var(--border-subtle)] rounded-lg space-y-1.5">
+                      <div className="caption-3 font-mono text-[var(--text-metadata)]">
+                        {ex.domain === 'academic'
+                          ? '1. Direct paper evidence (grounded excerpt)'
+                          : '1. Direct statutory text (grounded excerpt)'}
+                      </div>
+                      <p className="body-6 text-[var(--text-primary)]">
+                        {ex.directStatutorySummary}
+                      </p>
+                    </div>
+
+                    <div className="p-4 bg-[var(--surface-card-elevated)] border border-[var(--border-sand)]/25 rounded-lg space-y-1.5">
+                      <div className="caption-3 font-mono text-[var(--text-secondary)]">
+                        {ex.domain === 'academic'
+                          ? '2. Analytical synthesis'
+                          : '2. Temporal and legal relationship synthesis'}
+                      </div>
+                      <p className="body-6 text-[var(--text-primary)]">
+                        {ex.contextualInference}
+                      </p>
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap gap-2">
-                    {[
-                      'What was the operative Form IV filing deadline on 1 July 2025 vs 15 August 2025?',
-                      'Compare standing orders thresholds in Tamil Nadu versus the Central IR Code, including IT exemptions.',
-                      'What is the statutory maternity benefit duration under the Maternity Benefit Act in this corpus?',
-                    ].map((sample, idx) => (
-                      <button
-                        key={idx}
-                        type="button"
-                        onClick={() => handleAskCopilot(sample)}
-                        disabled={isQuerying}
-                        className="text-left py-2 px-3 caption-2 bg-[var(--surface-card-inset)] hover:border-[var(--action-primary)] border border-[var(--border-subtle)] rounded-lg text-[var(--text-secondary)] active:scale-[0.98] transition-[transform,opacity] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer"
-                      >
-                        Ask: &ldquo;{sample}&rdquo;
-                      </button>
-                    ))}
+                  {ex.citations.length > 0 && (
+                    <div className="space-y-2">
+                      <div className="caption-3 font-mono text-[var(--text-secondary)]">
+                        Verified citations (click to inspect surrounding source passage →)
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        {ex.citations.map((cit, i) => {
+                          const verInfo = getDocumentVersionById(
+                            cit.documentId
+                          );
+                          const isSelectedCit =
+                            selectedCitation?.documentId === cit.documentId &&
+                            selectedCitation?.page === cit.page &&
+                            selectedCitation?.verbatimQuote === cit.verbatimQuote;
+                          return (
+                            <button
+                              key={i}
+                              type="button"
+                              onClick={() => setSelectedCitation(cit)}
+                              className={`button-xsm py-2 px-3 font-mono rounded-lg border active:scale-[0.98] transition-[transform,opacity,background-color] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer ${
+                                isSelectedCit
+                                  ? 'bg-[var(--surface-card-elevated)] text-[var(--text-primary)] border-[var(--action-primary)]'
+                                  : 'bg-[var(--surface-card-inset)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:border-[var(--text-metadata)]'
+                              }`}
+                            >
+                              [{cit.documentId.slice(0, 8)} ·{' '}
+                              {verInfo.verified ? verInfo.version : cit.documentTitle}{' '}
+                              · {cit.section} · p. {cit.page}]
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="pt-3 border-t border-[var(--border-subtle)] caption-4 font-mono text-[var(--text-muted)]">
+                    {ex.verificationNotice}
                   </div>
                 </div>
+              ))}
 
-                {/* Exchanges List */}
-                <div className="space-y-4">
-                  {exchanges.map((ex) => (
-                    <div
-                      key={ex.id}
-                      className="p-6 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-3xl space-y-4"
-                    >
-                      <div className="pb-4 border-b border-[var(--border-subtle)] flex items-start justify-between gap-4">
-                        <div>
-                          <div className="caption-3 font-mono text-[var(--text-metadata)]">
-                            RESEARCH QUERY · ASSUMED DATE: {ex.assumedDateUsed}
-                          </div>
-                          <h2 className="title-1 text-[var(--text-primary)] mt-1">
-                            {ex.question}
-                          </h2>
-                        </div>
-                        {ex.abstentionTriggered && (
-                          <span className="caption-3 font-mono text-[var(--action-primary)] shrink-0">
-                            Insufficient evidence (Outside corpus)
-                          </span>
-                        )}
+              {isQuerying && (
+                <div
+                  role="status"
+                  className="p-6 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-3xl space-y-3 animate-pulse"
+                >
+                  <div className="h-3 w-48 bg-[var(--border-subtle)] rounded-sm" />
+                  <div className="h-16 w-full bg-[var(--surface-card-inset)] rounded-lg" />
+                  <div className="h-16 w-full bg-[var(--surface-card-inset)] rounded-lg" />
+                </div>
+              )}
+
+              {queryError && (
+                <div
+                  role="alert"
+                  className="p-4 bg-[var(--surface-card-inset)] border border-[var(--action-primary)] rounded-xl flex items-center gap-2 caption-2 text-[var(--action-primary)]"
+                >
+                  <WarningCircle size={16} className="shrink-0" />
+                  <span>{queryError}</span>
+                </div>
+              )}
+            </div>
+
+            {/* Prompt Composer */}
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                handleAskCopilot();
+              }}
+              className="p-4 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-2xl flex flex-col sm:flex-row gap-3"
+            >
+              <label htmlFor="copilot-query-input" className="sr-only">
+                Ask a research question
+              </label>
+              <input
+                id="copilot-query-input"
+                type="text"
+                value={queryInput}
+                onChange={(e) => setQueryInput(e.target.value)}
+                placeholder={
+                  selectedDomain === 'academic'
+                    ? 'Ask a research question across your selected academic collection...'
+                    : 'Ask a legal research question across your selected documents...'
+                }
+                className="flex-1 py-2.5 px-3.5 body-6 bg-[var(--surface-card-inset)] border border-[var(--border-subtle)] rounded-xl text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--action-primary)]"
+              />
+              <button
+                type="submit"
+                disabled={isQuerying}
+                className="button-sm py-2.5 px-4 text-[var(--text-primary)] bg-[var(--action-primary)] hover:opacity-90 disabled:opacity-50 rounded-xl active:scale-[0.98] transition-[transform,opacity] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                {isQuerying
+                  ? 'Verifying corpus...'
+                  : 'Ask grounded copilot'}
+              </button>
+            </form>
+          </div>
+
+          {/* Permanently Accessible Citation Inspector Drawer */}
+          <aside
+            aria-label="Citation inspector"
+            className="lg:col-span-4 p-6 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-3xl space-y-4 h-fit sticky top-20"
+          >
+            <div className="pb-4 border-b border-[var(--border-subtle)]">
+              <div className="caption-3 font-mono text-[var(--action-primary)]">
+                CITATION INSPECTOR
+              </div>
+              <h2 className="title-1 text-[var(--text-primary)] mt-1">
+                Primary-source verification
+              </h2>
+            </div>
+
+            {selectedCitation ? (
+              (() => {
+                const verInfo = getDocumentVersionById(
+                  selectedCitation.documentId
+                );
+                const matchedDoc = documents.find(
+                  (doc) => doc.id === selectedCitation.documentId
+                );
+                const displayVersion = verInfo.verified
+                  ? verInfo.version
+                  : matchedDoc?.version || verInfo.version;
+
+                const cacheEntry = chunkCache[selectedCitation.documentId];
+                const availableChunks: CachedChunk[] =
+                  matchedDoc && matchedDoc.provisions.length > 0
+                    ? matchedDoc.provisions.map((prov) => ({
+                        id: prov.id,
+                        page_number: prov.page,
+                        section_reference: prov.section,
+                        content: prov.text,
+                      }))
+                    : cacheEntry?.status === 'loaded'
+                      ? cacheEntry.chunks
+                      : [];
+
+                let matchedChunk: CachedChunk | null = null;
+                let matchRange: { start: number; end: number } | null = null;
+                const samePageChunks = availableChunks.filter(
+                  (chunk) => chunk.page_number === selectedCitation.page
+                );
+
+                for (const chunk of samePageChunks) {
+                  const range = findWhitespaceMatchRange(
+                    chunk.content,
+                    selectedCitation.verbatimQuote
+                  );
+                  if (range) {
+                    matchedChunk = chunk;
+                    matchRange = range;
+                    break;
+                  }
+                }
+
+                if (!matchedChunk) {
+                  for (const chunk of availableChunks) {
+                    const range = findWhitespaceMatchRange(
+                      chunk.content,
+                      selectedCitation.verbatimQuote
+                    );
+                    if (range) {
+                      matchedChunk = chunk;
+                      matchRange = range;
+                      break;
+                    }
+                  }
+                }
+
+                if (!matchedChunk && samePageChunks.length > 0) {
+                  matchedChunk = samePageChunks[0];
+                }
+
+                const isLoadingChunks =
+                  !(matchedDoc && matchedDoc.provisions.length > 0) &&
+                  cacheEntry?.status === 'loading';
+                const unavailableError =
+                  !(matchedDoc && matchedDoc.provisions.length > 0) &&
+                  cacheEntry?.status === 'unavailable'
+                    ? cacheEntry.error
+                    : null;
+
+                return (
+                  <div className="space-y-3">
+                    <div className="caption-3 font-mono text-[var(--text-secondary)]">
+                      Document:{' '}
+                      <strong className="text-[var(--text-metadata)]">
+                        {selectedCitation.documentId}
+                      </strong>{' '}
+                      · Source:{' '}
+                      <strong className="text-[var(--text-primary)]">
+                        {displayVersion}
+                      </strong>
+                    </div>
+                    <div className="title-2 text-[var(--text-primary)]">
+                      {selectedCitation.documentTitle}
+                    </div>
+                    <div className="caption-3 font-mono text-[var(--action-primary)]">
+                      {selectedCitation.section} · Page {selectedCitation.page}
+                    </div>
+                    <div className="p-4 bg-[var(--surface-card-inset)] border border-[var(--border-subtle)] rounded-lg font-mono caption-2 text-[var(--text-secondary)]">
+                      &ldquo;{selectedCitation.verbatimQuote}&rdquo;
+                    </div>
+                    <div className="caption-2 text-[var(--text-secondary)]">
+                      <strong className="text-[var(--text-primary)]">
+                        Role in answer:
+                      </strong>{' '}
+                      {selectedCitation.roleInAnswer}
+                    </div>
+
+                    {/* Surrounding Persisted Source Passage */}
+                    <div className="pt-3 border-t border-[var(--border-subtle)] space-y-2">
+                      <div className="caption-4 font-mono text-[var(--text-metadata)]">
+                        SURROUNDING SOURCE PASSAGE
+                        {matchedChunk?.section_reference
+                          ? ` · ${matchedChunk.section_reference}`
+                          : ''}
                       </div>
 
-                      {/* Direct Statutory Summary vs Contextual Inference */}
-                      <div className="space-y-3">
-                        <div className="p-4 bg-[var(--surface-card-inset)] border border-[var(--border-subtle)] rounded-lg space-y-1.5">
-                          <div className="caption-3 font-mono text-[var(--text-metadata)]">
-                            1. What the statutory text explicitly says (direct
-                            grounded text)
-                          </div>
-                          <p className="body-6 text-[var(--text-primary)]">
-                            {ex.directStatutorySummary}
-                          </p>
-                        </div>
-
-                        <div className="p-4 bg-[var(--surface-card-elevated)] border border-[var(--border-sand)]/25 rounded-lg space-y-1.5">
-                          <div className="caption-3 font-mono text-[var(--text-secondary)]">
-                            2. Temporal and legal relationship inference
-                          </div>
-                          <p className="body-6 text-[var(--text-primary)]">
-                            {ex.contextualInference}
-                          </p>
-                        </div>
-                      </div>
-
-                      {/* Clickable Primary-Source Citations */}
-                      {ex.citations.length > 0 && (
-                        <div className="space-y-2">
-                          <div className="caption-3 font-mono text-[var(--text-secondary)]">
-                            Clickable primary source citations (select to verify
-                            document, version, section, page and source passage
-                            →)
-                          </div>
-                          <div className="flex flex-wrap gap-2">
-                            {ex.citations.map((cit, i) => {
-                              const verInfo = getDocumentVersionById(
-                                cit.documentId
-                              );
-                              return (
-                                <button
-                                  key={i}
-                                  type="button"
-                                  onClick={() => setSelectedCitation(cit)}
-                                  className={`button-xsm py-2 px-3 font-mono rounded-lg border active:scale-[0.98] transition-[transform,opacity,background-color] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer ${
-                                    selectedCitation?.verbatimQuote ===
-                                    cit.verbatimQuote
-                                      ? 'bg-[var(--surface-card-elevated)] text-[var(--text-primary)] border-[var(--action-primary)]'
-                                      : 'bg-[var(--surface-card-inset)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:border-[var(--text-metadata)]'
-                                  }`}
-                                >
-                                  [{cit.documentId} · {verInfo.version} ·{' '}
-                                  {cit.section} · p. {cit.page}]
-                                </button>
-                              );
-                            })}
-                          </div>
+                      {isLoadingChunks && (
+                        <div
+                          role="status"
+                          className="p-3 bg-[var(--surface-card-inset)] border border-[var(--border-subtle)] rounded-lg caption-3 font-mono text-[var(--text-muted)] animate-pulse"
+                        >
+                          Loading persisted source passage for page{' '}
+                          {selectedCitation.page}...
                         </div>
                       )}
 
-                      <div className="pt-3 border-t border-[var(--border-subtle)] caption-4 font-mono text-[var(--text-muted)]">
-                        {ex.verificationNotice}
-                      </div>
+                      {!isLoadingChunks && matchedChunk && (
+                        <div className="max-h-60 overflow-y-auto p-3.5 bg-[var(--surface-card-inset)] border border-[var(--border-subtle)] rounded-lg font-mono caption-3 leading-relaxed text-[var(--text-secondary)] whitespace-pre-wrap">
+                          {matchRange ? (
+                            <>
+                              {matchedChunk.content.slice(0, matchRange.start)}
+                              <mark className="bg-[var(--border-sand)]/30 text-[var(--text-primary)] px-1 rounded-sm">
+                                {matchedChunk.content.slice(
+                                  matchRange.start,
+                                  matchRange.end
+                                )}
+                              </mark>
+                              {matchedChunk.content.slice(matchRange.end)}
+                            </>
+                          ) : (
+                            matchedChunk.content
+                          )}
+                        </div>
+                      )}
+
+                      {!isLoadingChunks && !matchedChunk && (
+                        <div className="p-3 bg-[var(--surface-card-inset)] border border-[var(--border-subtle)] rounded-lg caption-3 text-[var(--text-muted)]">
+                          {unavailableError ||
+                            `No persisted source passage found on page ${selectedCitation.page}.`}
+                        </div>
+                      )}
                     </div>
-                  ))}
+
+                    <div className="pt-3 border-t border-[var(--border-subtle)] flex items-center gap-2 caption-3 font-mono text-[var(--text-metadata)]">
+                      <CheckCircle size={16} />
+                      <span>
+                        {matchRange
+                          ? `Exact passage matched and highlighted on page ${selectedCitation.page}`
+                          : matchedChunk
+                            ? `Page ${selectedCitation.page} passage loaded (exact highlight unmatched)`
+                            : unavailableError
+                              ? 'Citation metadata verified; full chunk preview unavailable'
+                              : `Verbatim citation anchored to page ${selectedCitation.page}`}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })()
+            ) : (
+              <div className="p-4 bg-[var(--surface-card-inset)] border border-[var(--border-subtle)] rounded-2xl space-y-2">
+                <div className="caption-3 font-mono text-[var(--text-metadata)]">
+                  NO CITATION SELECTED
                 </div>
-
-                {isQuerying && (
-                  <div
-                    role="status"
-                    className="p-6 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-3xl space-y-3 animate-pulse"
-                  >
-                    <div className="h-3 w-48 bg-[var(--border-subtle)] rounded-sm" />
-                    <div className="h-16 w-full bg-[var(--surface-card-inset)] rounded-lg" />
-                    <div className="h-16 w-full bg-[var(--surface-card-inset)] rounded-lg" />
-                  </div>
-                )}
-
-                {queryError && (
-                  <div
-                    role="alert"
-                    className="p-4 bg-[var(--surface-card-inset)] border border-[var(--action-primary)] rounded-xl flex items-center gap-2 caption-2 text-[var(--action-primary)]"
-                  >
-                    <WarningCircle size={16} className="shrink-0" />
-                    <span>{queryError}</span>
-                  </div>
-                )}
-
-                {/* Follow-up Input Box */}
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    handleAskCopilot();
-                  }}
-                  className="flex flex-col sm:flex-row gap-3"
-                >
-                  <label htmlFor="copilot-query-input" className="sr-only">
-                    Ask a legal research question
-                  </label>
-                  <input
-                    id="copilot-query-input"
-                    type="text"
-                    value={queryInput}
-                    onChange={(e) => setQueryInput(e.target.value)}
-                    placeholder="Ask a question across the uploaded Indian labour law collection..."
-                    className="flex-1 py-2 px-3 body-6 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-lg text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--action-primary)]"
-                  />
-                  <button
-                    type="submit"
-                    disabled={isQuerying}
-                    className="button-sm py-2 px-3 text-[var(--text-primary)] bg-[var(--action-primary)] hover:opacity-90 disabled:opacity-50 rounded-lg active:scale-[0.98] transition-[transform,opacity] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    {isQuerying
-                      ? 'Verifying corpus...'
-                      : 'Ask grounded copilot'}
-                  </button>
-                </form>
+                <p className="caption-2 text-[var(--text-secondary)]">
+                  Submit a question or click any citation badge in a Copilot response to verify its verbatim quote and inspect the surrounding source passage on that page.
+                </p>
               </div>
+            )}
+          </aside>
+        </div>
+      )}
 
-              {/* Primary-Source Citation Inspector Drawer with Full 5-Part Provenance */}
-              <div className="lg:col-span-4 p-6 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-3xl space-y-4 h-fit sticky top-20">
-                <div className="pb-4 border-b border-[var(--border-subtle)]">
-                  <div className="caption-3 font-mono text-[var(--action-primary)]">
-                    PRIMARY SOURCE CITATION INSPECTOR
-                  </div>
-                  <h2 className="title-1 text-[var(--text-primary)] mt-1">
-                    Verbatim provenance verification
-                  </h2>
+      {/* Staged Analysis Mode */}
+      {activeMode === 'agents' && (
+        <div className="space-y-6">
+          <form
+            onSubmit={handleRunAgentPipeline}
+            className="p-6 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-3xl space-y-4"
+          >
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-2">
+              <div>
+                <div className="caption-3 font-mono text-[var(--action-primary)]">
+                  STAGED ANALYSIS · SINGLE MODEL CALL
                 </div>
-
-                {selectedCitation ? (
-                  (() => {
-                    const verInfo = getDocumentVersionById(
-                      selectedCitation.documentId
-                    );
-                    return (
-                      <div className="space-y-3">
-                        <div className="caption-3 font-mono text-[var(--text-secondary)]">
-                          Instrument:{' '}
-                          <strong className="text-[var(--text-metadata)]">
-                            {selectedCitation.documentId}
-                          </strong>{' '}
-                          · Version:{' '}
-                          <strong className="text-[var(--text-primary)]">
-                            {verInfo.version}
-                          </strong>
-                        </div>
-                        <div className="title-2 text-[var(--text-primary)]">
-                          {selectedCitation.documentTitle}
-                        </div>
-                        <div className="caption-3 font-mono text-[var(--action-primary)]">
-                          {selectedCitation.section} · Page{' '}
-                          {selectedCitation.page}
-                        </div>
-                        <div className="p-4 bg-[var(--surface-card-inset)] border border-[var(--border-subtle)] rounded-lg font-mono caption-2 text-[var(--text-secondary)]">
-                          &ldquo;{selectedCitation.verbatimQuote}&rdquo;
-                        </div>
-                        <div className="caption-2 text-[var(--text-secondary)]">
-                          <strong className="text-[var(--text-primary)]">
-                            Role in answer:
-                          </strong>{' '}
-                          {selectedCitation.roleInAnswer}
-                        </div>
-                        <div className="pt-3 border-t border-[var(--border-subtle)] flex items-center gap-2 caption-3 font-mono text-[var(--text-metadata)]">
-                          <CheckCircle size={16} />
-                          <span>
-                            Verbatim substring confirmed on page{' '}
-                            {selectedCitation.page}
-                          </span>
-                        </div>
-                      </div>
-                    );
-                  })()
-                ) : (
-                  <p className="caption-2 text-[var(--text-secondary)]">
-                    Select any citation reference in a Copilot answer to inspect
-                    its exact source passage, document version, section and page
-                    anchor.
-                  </p>
-                )}
+                <h2 className="title-1 text-[var(--text-primary)] mt-1">
+                  Generate a staged legal-analysis draft
+                </h2>
               </div>
+              <span className="caption-3 font-mono text-[var(--text-metadata)]">
+                Single structured model draft; review citations before relying on output.
+              </span>
             </div>
-          )}
 
-          {/* CAPABILITY 07: AGENTIC LEGAL WORKFLOWS */}
-          {activeMode === 'agents' && (
-            <div className="space-y-6">
-              <form
-                onSubmit={handleRunAgentPipeline}
-                className="p-6 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-3xl space-y-4"
+            <div className="flex flex-col sm:flex-row gap-3">
+              <label htmlFor="agent-objective-input" className="sr-only">
+                Research objective
+              </label>
+              <input
+                id="agent-objective-input"
+                type="text"
+                value={agentObjective}
+                onChange={(e) => setAgentObjective(e.target.value)}
+                className="flex-1 py-2 px-3 body-6 bg-[var(--surface-card-inset)] border border-[var(--border-subtle)] rounded-lg text-[var(--text-primary)]"
+              />
+              <button
+                type="submit"
+                disabled={isRunningAgents}
+                className="button-sm py-2 px-3 text-[var(--text-primary)] bg-[var(--action-primary)] hover:opacity-90 disabled:opacity-50 rounded-lg active:scale-[0.98] transition-[transform,opacity] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] whitespace-nowrap shrink-0 cursor-pointer"
               >
-                <div className="flex flex-col md:flex-row md:items-center justify-between gap-2">
-                  <div>
-                    <div className="caption-3 font-mono text-[var(--action-primary)]">
-                      07. STAGED ANALYSIS · SINGLE MODEL CALL
-                    </div>
-                    <h2 className="title-1 text-[var(--text-primary)] mt-1">
-                      Generate a staged legal-analysis draft
-                    </h2>
-                  </div>
-                  <span className="caption-3 font-mono text-[var(--text-metadata)]">
-                    Gemini produces one structured response; no autonomous agents or tools run.
-                  </span>
-                </div>
-
-                <div className="flex flex-col sm:flex-row gap-3">
-                  <label htmlFor="agent-objective-input" className="sr-only">
-                    Research objective
-                  </label>
-                  <input
-                    id="agent-objective-input"
-                    type="text"
-                    value={agentObjective}
-                    onChange={(e) => setAgentObjective(e.target.value)}
-                    className="flex-1 py-2 px-3 body-6 bg-[var(--surface-card-inset)] border border-[var(--border-subtle)] rounded-lg text-[var(--text-primary)]"
-                  />
-                  <button
-                    type="submit"
-                    disabled={isRunningAgents}
-                    className="button-sm py-2 px-3 text-[var(--text-primary)] bg-[var(--action-primary)] hover:opacity-90 disabled:opacity-50 rounded-lg active:scale-[0.98] transition-[transform,opacity] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    {isRunningAgents
-                      ? 'Generating analysis...'
-                      : 'Generate staged analysis'}
-                  </button>
-                </div>
-                {agentError && (
-                  <div
-                    role="alert"
-                    className="p-3 bg-[var(--surface-card-inset)] border border-[var(--action-primary)] rounded-lg flex items-center gap-2 caption-2 text-[var(--action-primary)]"
-                  >
-                    <WarningCircle size={16} className="shrink-0" />
-                    <span>{agentError}</span>
-                  </div>
-                )}
-              </form>
+                {isRunningAgents
+                  ? 'Generating analysis...'
+                  : 'Generate staged analysis'}
+              </button>
+            </div>
+            {agentError && (
+              <div
+                role="alert"
+                className="p-3 bg-[var(--surface-card-inset)] border border-[var(--action-primary)] rounded-lg flex items-center gap-2 caption-2 text-[var(--action-primary)]"
+              >
+                <WarningCircle size={16} className="shrink-0" />
+                <span>{agentError}</span>
+              </div>
+            )}
+          </form>
 
               <p className="caption-2 text-[var(--text-secondary)]">
                 {agentTrace.executionMode === 'illustrative_sample'
@@ -814,8 +1111,6 @@ export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
                 </div>
               </div>
             </div>
-          )}
-        </>
       )}
     </div>
   );

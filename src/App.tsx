@@ -1,4 +1,5 @@
-import React, { useState, useRef } from 'react';
+import React, { useEffect, useState, useRef } from 'react';
+import { stasisApi, toLegalDocument } from './lib/api';
 import {
   INITIAL_DOCUMENTS,
   INITIAL_CLAIMS,
@@ -15,6 +16,8 @@ import {
   LegalDocument,
   LegalClaim,
   LegalFinding,
+  ResearchCollection,
+  ResearchDomain,
   StatutoryObligation,
 } from './types/stasis';
 import {
@@ -49,6 +52,31 @@ import {
   ArrowLeft,
 } from '@phosphor-icons/react';
 
+const COLLECTIONS_STORAGE_KEY = 'stasis.researchCollections.v1';
+
+function loadStoredCollections(): ResearchCollection[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(COLLECTIONS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item): item is ResearchCollection =>
+        typeof item === 'object' &&
+        item !== null &&
+        typeof (item as ResearchCollection).id === 'string' &&
+        typeof (item as ResearchCollection).name === 'string' &&
+        ((item as ResearchCollection).domain === 'legal' ||
+          (item as ResearchCollection).domain === 'academic') &&
+        Array.isArray((item as ResearchCollection).documentIds) &&
+        typeof (item as ResearchCollection).createdAt === 'string'
+    );
+  } catch {
+    return [];
+  }
+}
+
 export default function App() {
   const [viewMode, setViewMode] = useState<'landing' | 'workspace'>('landing');
   const [activeSection, setActiveSection] =
@@ -63,6 +91,52 @@ export default function App() {
   const [findings, setFindings] = useState<LegalFinding[]>(INITIAL_FINDINGS);
   const [obligations, setObligations] =
     useState<StatutoryObligation[]>(INITIAL_OBLIGATIONS);
+  const [collections, setCollections] =
+    useState<ResearchCollection[]>(loadStoredCollections);
+  const [activeCollectionId, setActiveCollectionId] = useState<string | null>(
+    null
+  );
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        COLLECTIONS_STORAGE_KEY,
+        JSON.stringify(collections)
+      );
+    } catch {
+      // Ignore storage quota or private-mode restrictions.
+    }
+  }, [collections]);
+
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      try {
+        const response = await stasisApi.listDocuments();
+        if (!active || !Array.isArray(response.items) || response.items.length === 0) {
+          return;
+        }
+        const persisted = response.items.map(toLegalDocument);
+        setDocuments((prev) => {
+          const prevById = new Map(prev.map((doc) => [doc.id, doc]));
+          const hydrated = persisted.map((doc) => {
+            const existing = prevById.get(doc.id);
+            if (existing && existing.provisions.length > 0 && doc.provisions.length === 0) {
+              return { ...doc, provisions: existing.provisions };
+            }
+            return doc;
+          });
+          const hydratedIds = new Set(hydrated.map((doc) => doc.id));
+          return [...hydrated, ...prev.filter((doc) => !hydratedIds.has(doc.id))];
+        });
+      } catch {
+        // Backend offline or unavailable: preserve illustrative workspace documents.
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const { prefersReducedMotion, scrollToTop } = useMotion();
   const mainViewportRef = useRef<HTMLDivElement | null>(null);
@@ -118,10 +192,62 @@ export default function App() {
   };
 
   const handleAddDocument = (newDoc: LegalDocument) => {
-    setDocuments((prev) => [
-      newDoc,
-      ...prev.filter((document) => document.id !== newDoc.id),
-    ]);
+    setDocuments((prev) => {
+      const existing = prev.find((document) => document.id === newDoc.id);
+      const mergedDoc =
+        existing && existing.provisions.length > 0 && newDoc.provisions.length === 0
+          ? { ...newDoc, provisions: existing.provisions }
+          : newDoc;
+      return [
+        mergedDoc,
+        ...prev.filter((document) => document.id !== newDoc.id),
+      ];
+    });
+  };
+
+  const handleCreateCollection = (input: {
+    name: string;
+    domain: ResearchDomain;
+    documentIds: string[];
+  }): ResearchCollection => {
+    const newCollection: ResearchCollection = {
+      id: `COL-${Date.now()}`,
+      name: input.name.trim(),
+      domain: input.domain,
+      documentIds: Array.from(new Set(input.documentIds)),
+      createdAt: new Date().toISOString(),
+    };
+    setCollections((prev) => [newCollection, ...prev]);
+    setActiveCollectionId(newCollection.id);
+    return newCollection;
+  };
+
+  const handleToggleCollectionDocument = (
+    collectionId: string,
+    documentId: string
+  ) => {
+    setCollections((prev) =>
+      prev.map((col) => {
+        if (col.id !== collectionId) return col;
+        const exists = col.documentIds.includes(documentId);
+        return {
+          ...col,
+          documentIds: exists
+            ? col.documentIds.filter((id) => id !== documentId)
+            : [...col.documentIds, documentId],
+        };
+      })
+    );
+  };
+
+  const handleDeleteCollection = (collectionId: string) => {
+    setCollections((prev) => prev.filter((col) => col.id !== collectionId));
+    setActiveCollectionId((prev) => (prev === collectionId ? null : prev));
+  };
+
+  const handleOpenCollectionInCopilot = (collectionId: string) => {
+    setActiveCollectionId(collectionId);
+    handleSelectWorkspaceSection('research');
   };
 
   const handleUpdateObligationsWithAudit = (
@@ -184,7 +310,7 @@ export default function App() {
   }[] = [
     {
       id: 'overview',
-      label: 'Workspace overview',
+      label: 'Workspace',
       icon: SquaresFour,
     },
     {
@@ -199,20 +325,9 @@ export default function App() {
       icon: Scales,
     },
     {
-      id: 'findings',
-      label: 'Findings explorer',
-      icon: Warning,
-      badgeCount: findings.length,
-    },
-    {
       id: 'research',
-      label: 'Legal research copilot',
+      label: 'Research copilot',
       icon: ChatCircleText,
-    },
-    {
-      id: 'graph',
-      label: 'Knowledge graph',
-      icon: Graph,
     },
   ];
 
@@ -220,7 +335,19 @@ export default function App() {
     id: WorkspaceSectionId;
     label: string;
     icon: React.FC<{ size?: number; className?: string }>;
+    badgeCount?: number;
   }[] = [
+    {
+      id: 'findings',
+      label: 'Findings explorer',
+      icon: Warning,
+      badgeCount: findings.length,
+    },
+    {
+      id: 'graph',
+      label: 'Knowledge graph',
+      icon: Graph,
+    },
     {
       id: 'temporal_compliance',
       label: 'Regulatory & temporal',
@@ -237,6 +364,9 @@ export default function App() {
       icon: HardDrives,
     },
   ];
+
+  const activeCollection =
+    collections.find((col) => col.id === activeCollectionId) || null;
 
   const getSectionLabel = (section: WorkspaceSectionId) => {
     const found =
@@ -275,7 +405,7 @@ export default function App() {
                 ariaLabel="Return to STASIS.ai landing page"
               />
               <div className="caption-4 font-mono text-[var(--text-secondary)]">
-                Legal intelligence engine
+                Evidence-grounded intelligence
               </div>
             </div>
             <button
@@ -339,9 +469,9 @@ export default function App() {
           {/* Secondary Navigation */}
           <div className="pt-4 border-t border-[var(--border-forest)] space-y-2">
             <div className="px-2 caption-4 font-mono text-[var(--text-metadata)]">
-              TEMPORAL & EVALUATION
+              ADVANCED MODULES
             </div>
-            <nav aria-label="Evaluation modules" className="space-y-1">
+            <nav aria-label="Advanced modules" className="space-y-1">
               {secondaryNavItems.map((item) => {
                 const Icon = item.icon;
                 const isActive = activeSection === item.id;
@@ -351,26 +481,33 @@ export default function App() {
                     type="button"
                     aria-current={isActive ? 'page' : undefined}
                     onClick={() => handleSelectWorkspaceSection(item.id)}
-                    className={`w-full flex items-center gap-2 py-2 px-3 rounded-lg button-xsm active:scale-[0.98] transition-[transform,opacity,background-color,border-color] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--action-primary)] ${
+                    className={`w-full flex items-center justify-between py-2 px-3 rounded-lg button-xsm active:scale-[0.98] transition-[transform,opacity,background-color,border-color] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--action-primary)] ${
                       isActive
                         ? 'bg-[var(--surface-forest)] text-[var(--text-primary)] border border-[var(--border-sand)]/40'
                         : 'text-[var(--text-secondary)]/85 hover:bg-[var(--surface-forest)]/60 hover:text-[var(--text-primary)] border border-transparent'
                     }`}
                   >
-                    <span
-                      className={`w-1.5 h-1.5 rounded-full transition-colors duration-300 ${
-                        isActive ? 'bg-[var(--border-sand)]' : 'bg-transparent'
-                      }`}
-                    />
-                    <Icon
-                      size={16}
-                      className={
-                        isActive
-                          ? 'text-[var(--border-sand)]'
-                          : 'text-[var(--text-metadata)]'
-                      }
-                    />
-                    <span className="whitespace-nowrap">{item.label}</span>
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full transition-colors duration-300 ${
+                          isActive ? 'bg-[var(--border-sand)]' : 'bg-transparent'
+                        }`}
+                      />
+                      <Icon
+                        size={16}
+                        className={
+                          isActive
+                            ? 'text-[var(--border-sand)]'
+                            : 'text-[var(--text-metadata)]'
+                        }
+                      />
+                      <span className="whitespace-nowrap">{item.label}</span>
+                    </div>
+                    {item.badgeCount !== undefined && (
+                      <span className="caption-4 font-mono text-[var(--text-secondary)]">
+                        {item.badgeCount}
+                      </span>
+                    )}
                   </button>
                 );
               })}
@@ -378,14 +515,17 @@ export default function App() {
           </div>
         </div>
 
-        {/* Sidebar Footer: Return to Editorial Landing & Corpus Provenance Status */}
+        {/* Sidebar Footer */}
         <div className="p-6 border-t border-[var(--border-forest)] space-y-3 bg-[var(--surface-nav)]">
           <div className="caption-4 font-mono text-[var(--text-secondary)] space-y-1">
             <div className="text-[var(--text-metadata)] font-semibold">
-              CORPUS: INDIAN LABOUR LAW
+              {activeCollection ? 'ACTIVE COLLECTION' : 'WORKSPACE SCOPE'}
             </div>
-            <div>Central & Tamil Nadu sphere</div>
-            <div>Illustrative demonstration corpus</div>
+            <div className="truncate text-[var(--text-primary)]">
+              {activeCollection
+                ? `${activeCollection.name} (${activeCollection.domain})`
+                : `${documents.length} documents · ${collections.length} collections`}
+            </div>
           </div>
 
           <button
@@ -424,8 +564,12 @@ export default function App() {
             </div>
             <div className="hidden sm:flex items-center gap-2 caption-2 font-mono text-[var(--text-secondary)]">
               <span>Workspace</span>
-              <span>/</span>
-              <span>Indian Labour Codes</span>
+              {activeCollection && (
+                <>
+                  <span>/</span>
+                  <span>{activeCollection.name}</span>
+                </>
+              )}
               <span>/</span>
               <strong className="text-[var(--text-primary)] font-semibold border-b border-[var(--border-sand)] pb-0.5">
                 {getSectionLabel(activeSection)}
@@ -435,16 +579,14 @@ export default function App() {
 
           <div className="flex items-center gap-3 shrink-0">
             <span className="hidden sm:inline-block caption-2 font-mono text-[var(--text-metadata)]">
-              <DecryptedText
-                text={`${documents.length} Instruments · ${claims.length} Claims`}
-              />
+              {documents.length} Documents · {collections.length} Collections
             </span>
             <MagneticButton
               type="button"
-              onClick={() => handleSelectWorkspaceSection('comparison')}
+              onClick={() => handleSelectWorkspaceSection('research')}
               className="button-xsm py-2 px-3 text-[var(--text-primary)] bg-[var(--action-primary)] hover:opacity-90 rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
             >
-              Compare provisions
+              Ask copilot
             </MagneticButton>
           </div>
         </header>
@@ -458,6 +600,7 @@ export default function App() {
           {activeSection === 'overview' && (
             <WorkspaceOverviewView
               documents={documents}
+              collections={collections}
               claims={claims}
               findings={findings}
               obligations={obligations}
@@ -470,8 +613,14 @@ export default function App() {
             <DocumentIntelligenceView
               documents={documents}
               claims={claims}
+              collections={collections}
+              activeCollectionId={activeCollectionId}
               onAddClaim={handleAddClaim}
               onAddDocument={handleAddDocument}
+              onCreateCollection={handleCreateCollection}
+              onToggleCollectionDocument={handleToggleCollectionDocument}
+              onDeleteCollection={handleDeleteCollection}
+              onOpenCollectionInCopilot={handleOpenCollectionInCopilot}
             />
           )}
 
@@ -493,7 +642,12 @@ export default function App() {
           )}
 
           {activeSection === 'research' && (
-            <CopilotAndAgentsView documents={documents} />
+            <CopilotAndAgentsView
+              documents={documents}
+              collections={collections}
+              activeCollectionId={activeCollectionId}
+              onSelectCollection={setActiveCollectionId}
+            />
           )}
 
           {activeSection === 'graph' && (
@@ -534,7 +688,7 @@ export default function App() {
                 }}
               />
               <span>
-                Legal intelligence and regulatory reasoning workspace · Illustrative demonstration corpus
+                Evidence-grounded research intelligence workspace
               </span>
             </div>
             <div className="text-[var(--text-muted)]">

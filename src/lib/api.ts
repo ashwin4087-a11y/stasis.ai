@@ -1,9 +1,15 @@
-import type { LegalClaim, LegalDocument, StatutoryObligation } from '../types/stasis';
+import type {
+  LegalClaim,
+  LegalDocument,
+  ResearchDomain,
+  StatutoryObligation,
+} from '../types/stasis';
 
 const configuredBaseUrl = import.meta.env.VITE_STASIS_API_BASE_URL;
 const API_BASE_URL = (
   configuredBaseUrl || 'http://localhost:8000/api/v1'
 ).replace(/\/+$/, '');
+const configuredApiToken = (import.meta.env.VITE_STASIS_API_TOKEN || '').trim();
 
 export interface CopilotCitation {
   documentId: string;
@@ -138,6 +144,7 @@ export const stasisApi = {
   uploadDocument(
     file: File,
     metadata: {
+      domain?: ResearchDomain;
       jurisdiction: string;
       publicationDate: string;
       commencementDate: string;
@@ -147,6 +154,7 @@ export const stasisApi = {
   ) {
     const body = new FormData();
     body.append('file', file);
+    if (metadata.domain) body.append('domain', metadata.domain);
     if (metadata.jurisdiction) body.append('jurisdiction', metadata.jurisdiction);
     if (metadata.publicationDate) {
       body.append('publication_date', metadata.publicationDate);
@@ -165,13 +173,24 @@ export const stasisApi = {
   askCopilot(
     query: string,
     assumedDate: string,
-    conversationHistory: { question: string; directStatutorySummary: string }[]
+    conversationHistory: { question: string; directStatutorySummary: string }[],
+    options?: {
+      domain?: ResearchDomain;
+      documentIds?: string[];
+    }
   ) {
-    return postJson<CopilotResponse>('copilot/', {
+    const payload: Record<string, unknown> = {
       query,
       assumedDate,
       conversationHistory,
-    });
+    };
+    if (options?.domain) {
+      payload.domain = options.domain;
+    }
+    if (options?.documentIds !== undefined) {
+      payload.documentIds = options.documentIds;
+    }
+    return postJson<CopilotResponse>('copilot/', payload);
   },
 
   extractClaim(input: {
@@ -213,9 +232,13 @@ async function requestJson<TResponse>(
   url: string,
   init: RequestInit
 ): Promise<TResponse> {
+  const headers = new Headers(init.headers);
+  if (configuredApiToken && !headers.has('X-Stasis-Api-Key')) {
+    headers.set('X-Stasis-Api-Key', configuredApiToken);
+  }
   let response: globalThis.Response;
   try {
-    response = await fetch(url, init);
+    response = await fetch(url, { ...init, headers });
   } catch {
     throw new Error(
       `Could not connect to the STASIS API at ${API_BASE_URL}. Check the FastAPI server and VITE_STASIS_API_BASE_URL.`

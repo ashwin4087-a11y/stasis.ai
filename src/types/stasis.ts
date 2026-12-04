@@ -212,3 +212,13 @@ export interface BenchmarkPair {
   jurisdictionMatch: boolean;
   notes: string;
 }
+
+export type ResearchDomain = 'legal' | 'academic';
+
+export interface ResearchCollection {
+  id: string;
+  name: string;
+  domain: ResearchDomain;
+  documentIds: string[];
+  createdAt: string;
+}

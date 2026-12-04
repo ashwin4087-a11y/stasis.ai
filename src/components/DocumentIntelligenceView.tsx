@@ -1,32 +1,57 @@
 import React, { useRef, useState } from 'react';
-import { LegalDocument, LegalClaim } from '../types/stasis';
+import {
+  LegalDocument,
+  LegalClaim,
+  ResearchCollection,
+  ResearchDomain,
+} from '../types/stasis';
 import {
   MagnifyingGlass,
   UploadSimple,
   CheckCircle,
   WarningCircle,
+  FolderPlus,
+  ArrowRight,
+  Trash,
 } from '@phosphor-icons/react';
 import { DecryptedText } from './effects/ReactBitsEffects';
-import {
-  ViewPreviewState,
-  WorkspaceStateToolbar,
-  WorkspaceSkeleton,
-  WorkspaceEmptyState,
-  WorkspaceErrorState,
-} from './shared/WorkspaceStates';
+import { WorkspaceEmptyState } from './shared/WorkspaceStates';
 import { stasisApi, toLegalDocument } from '../lib/api';
 
 interface DocumentIntelligenceViewProps {
   documents: LegalDocument[];
   claims: LegalClaim[];
+  collections: ResearchCollection[];
+  activeCollectionId: string | null;
   onAddClaim: (newClaim: LegalClaim) => void;
   onAddDocument: (newDoc: LegalDocument) => void;
+  onCreateCollection: (input: {
+    name: string;
+    domain: ResearchDomain;
+    documentIds: string[];
+  }) => ResearchCollection;
+  onToggleCollectionDocument: (
+    collectionId: string,
+    documentId: string
+  ) => void;
+  onDeleteCollection: (collectionId: string) => void;
+  onOpenCollectionInCopilot: (collectionId: string) => void;
 }
 
 export const DocumentIntelligenceView: React.FC<
   DocumentIntelligenceViewProps
-> = ({ documents, claims, onAddClaim, onAddDocument }) => {
-  const [viewState, setViewState] = useState<ViewPreviewState>('ready');
+> = ({
+  documents,
+  claims,
+  collections,
+  activeCollectionId,
+  onAddClaim,
+  onAddDocument,
+  onCreateCollection,
+  onToggleCollectionDocument,
+  onDeleteCollection,
+  onOpenCollectionInCopilot,
+}) => {
   const [selectedDocId, setSelectedDocId] = useState<string>(
     documents[0]?.id || 'DOC-001'
   );
@@ -56,6 +81,7 @@ export const DocumentIntelligenceView: React.FC<
     string | null
   >(null);
   const chunkLoadRequest = useRef(0);
+  const [uploadDomain, setUploadDomain] = useState<ResearchDomain>('legal');
   const [uploadJurisdiction, setUploadJurisdiction] = useState<string>('');
   const [uploadPublicationDate, setUploadPublicationDate] =
     useState<string>('');
@@ -63,6 +89,17 @@ export const DocumentIntelligenceView: React.FC<
     useState<string>('');
   const [uploadEffectiveFrom, setUploadEffectiveFrom] = useState<string>('');
   const [uploadEffectiveUntil, setUploadEffectiveUntil] = useState<string>('');
+  const [collectionName, setCollectionName] = useState<string>('');
+  const [collectionDomain, setCollectionDomain] =
+    useState<ResearchDomain>('academic');
+  const [collectionSelectedDocIds, setCollectionSelectedDocIds] = useState<
+    string[]
+  >([]);
+  const [collectionError, setCollectionError] = useState<string | null>(null);
+
+  const uploadedDocuments = documents.filter(
+    (doc) => doc.type === 'Uploaded PDF'
+  );
 
   const selectedDoc =
     documents.find((d) => d.id === selectedDocId) || documents[0];
@@ -92,6 +129,7 @@ export const DocumentIntelligenceView: React.FC<
     setUploadSuccessBanner(null);
     try {
       const stored = await stasisApi.uploadDocument(file, {
+        domain: uploadDomain,
         jurisdiction: uploadJurisdiction,
         publicationDate: uploadPublicationDate,
         commencementDate: uploadCommencementDate,
@@ -100,8 +138,11 @@ export const DocumentIntelligenceView: React.FC<
       });
       onAddDocument(toLegalDocument(stored));
       setSelectedDocId(stored.id);
+      setCollectionSelectedDocIds((prev) =>
+        prev.includes(stored.id) ? prev : [...prev, stored.id]
+      );
       setUploadSuccessBanner(
-        `Indexed ${stored.title}: ${stored.page_count} pages and ${stored.chunks?.length || 0} text chunks.`
+        `Indexed ${stored.title} (${uploadDomain}): ${stored.page_count} pages and ${stored.chunks?.length || 0} text chunks.`
       );
     } catch (error) {
       setUploadError(
@@ -221,6 +262,29 @@ export const DocumentIntelligenceView: React.FC<
     }
   };
 
+  const handleToggleDraftDocument = (docId: string) => {
+    setCollectionSelectedDocIds((prev) =>
+      prev.includes(docId) ? prev.filter((id) => id !== docId) : [...prev, docId]
+    );
+  };
+
+  const handleSubmitCreateCollection = (event: React.FormEvent) => {
+    event.preventDefault();
+    const trimmed = collectionName.trim();
+    if (!trimmed) {
+      setCollectionError('Enter a collection name before creating.');
+      return;
+    }
+    setCollectionError(null);
+    onCreateCollection({
+      name: trimmed,
+      domain: collectionDomain,
+      documentIds: collectionSelectedDocIds,
+    });
+    setCollectionName('');
+    setCollectionSelectedDocIds([]);
+  };
+
   const uploadDateFields: {
     label: string;
     value: string;
@@ -254,11 +318,10 @@ export const DocumentIntelligenceView: React.FC<
       <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 pb-6 border-b border-[var(--border-subtle)]">
         <div>
           <div className="caption-3 font-mono text-[var(--text-metadata)] mb-1">
-            01. ADVANCED LEGAL DOCUMENT INTELLIGENCE · SECTION AWARE CHUNKING &
-            PYDANTIC EXTRACTION
+            DOCUMENT INTELLIGENCE · INDEXING & COLLECTIONS
           </div>
           <h1 className="heading-4 text-[var(--text-primary)]">
-            Legal instrument repository and structured claim extractor.
+            Document repository, collections, and claim extraction.
           </h1>
         </div>
 
@@ -278,6 +341,25 @@ export const DocumentIntelligenceView: React.FC<
             />
           </div>
 
+          <label className="flex items-center gap-2 caption-3 font-mono text-[var(--text-secondary)] bg-[var(--surface-card)] border border-[var(--border-card)] rounded-lg px-2.5 py-1.5">
+            <span>Domain:</span>
+            <select
+              value={uploadDomain}
+              onChange={(event) =>
+                setUploadDomain(event.target.value as ResearchDomain)
+              }
+              aria-label="Upload document domain"
+              className="bg-transparent text-[var(--text-primary)] focus:outline-none cursor-pointer"
+            >
+              <option value="legal" className="bg-[var(--surface-card)]">
+                Legal
+              </option>
+              <option value="academic" className="bg-[var(--surface-card)]">
+                Academic
+              </option>
+            </select>
+          </label>
+
           <label
             className="button-sm py-2 px-3 text-[var(--text-primary)] bg-[var(--surface-card)] hover:bg-[var(--surface-card-elevated)] border border-[var(--border-card)] rounded-lg active:scale-[0.98] transition-[transform,opacity,background-color] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--action-primary)]"
           >
@@ -288,7 +370,7 @@ export const DocumentIntelligenceView: React.FC<
               accept=".pdf,application/pdf"
               disabled={isUploading}
               onChange={handleUploadPdf}
-              aria-label="Upload a legal PDF for indexing"
+              aria-label="Upload a PDF for indexing"
               className="sr-only"
             />
           </label>
@@ -332,12 +414,6 @@ export const DocumentIntelligenceView: React.FC<
         </div>
       </details>
 
-      {/* State & Illustrative Corpus Provenance Toolbar */}
-      <WorkspaceStateToolbar
-        viewState={viewState}
-        onChangeState={setViewState}
-      />
-
       {uploadSuccessBanner && (
         <div
           role="status"
@@ -367,40 +443,15 @@ export const DocumentIntelligenceView: React.FC<
         </div>
       )}
 
-      {viewState === 'loading' && <WorkspaceSkeleton variant="table-split" />}
-
-      {viewState === 'empty' && (
+      {filteredDocuments.length === 0 ? (
         <WorkspaceEmptyState
-          title="No legal instruments match the active repository view"
-          description="Upload a text-based PDF to extract page-anchored passages and add it to persistent retrieval."
-          actionLabel="Close empty state"
-          onAction={() => {
-            setSearchQuery('');
-            setViewState('ready');
-          }}
+          title={`No documents matched "${searchQuery}"`}
+          description="Try searching by document ID, jurisdiction, or section reference."
+          actionLabel="Clear search filter"
+          onAction={() => setSearchQuery('')}
         />
-      )}
-
-      {viewState === 'error' && (
-        <WorkspaceErrorState
-          title="Document preview error"
-          explanation="This preview state does not report a live document-processing failure."
-          nextStep="Upload a text-based PDF or review the API error shown above."
-          onRetry={() => setViewState('ready')}
-        />
-      )}
-
-      {viewState === 'ready' && (
-        <>
-          {filteredDocuments.length === 0 ? (
-            <WorkspaceEmptyState
-              title={`No instruments matched "${searchQuery}"`}
-              description="Try searching by instrument ID (such as DOC-002), jurisdiction (Central or Tamil Nadu), or section number (such as Rule 51)."
-              actionLabel="Clear search filter"
-              onAction={() => setSearchQuery('')}
-            />
-          ) : (
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+      ) : (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
               <div className="lg:col-span-7 overflow-x-auto bg-[var(--surface-card)] border border-[var(--border-card)] rounded-2xl">
                 <table className="w-full text-left border-collapse">
                   <thead>
@@ -515,6 +566,188 @@ export const DocumentIntelligenceView: React.FC<
               )}
             </div>
           )}
+
+          {/* Research Collections Manager (persisted in localStorage, scoped via backend document IDs) */}
+          <div className="p-6 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-3xl space-y-5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-[var(--border-subtle)]">
+              <div>
+                <div className="caption-3 font-mono text-[var(--action-primary)]">
+                  RESEARCH COLLECTIONS · BACKEND DOCUMENT SCOPING
+                </div>
+                <h2 className="title-1 text-[var(--text-primary)] mt-1">
+                  Organize indexed PDFs into domain-specific research collections
+                </h2>
+              </div>
+              <span className="caption-3 font-mono text-[var(--text-metadata)]">
+                {collections.length} Collection{collections.length === 1 ? '' : 's'} ·{' '}
+                {uploadedDocuments.length} Indexed PDF
+                {uploadedDocuments.length === 1 ? '' : 's'}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+              <form
+                onSubmit={handleSubmitCreateCollection}
+                className="lg:col-span-5 p-4 bg-[var(--surface-card-inset)] border border-[var(--border-subtle)] rounded-2xl space-y-3"
+              >
+                <div className="caption-2 font-mono text-[var(--text-primary)] flex items-center gap-2">
+                  <FolderPlus size={16} className="text-[var(--action-primary)]" />
+                  <span>Create collection</span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <input
+                    type="text"
+                    value={collectionName}
+                    onChange={(event) => setCollectionName(event.target.value)}
+                    placeholder="Collection name..."
+                    aria-label="Research collection name"
+                    className="sm:col-span-2 py-2 px-3 caption-2 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-lg text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+                  />
+                  <select
+                    value={collectionDomain}
+                    onChange={(event) =>
+                      setCollectionDomain(event.target.value as ResearchDomain)
+                    }
+                    aria-label="Research collection domain"
+                    className="py-2 px-2.5 caption-2 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-lg text-[var(--text-primary)]"
+                  >
+                    <option value="academic">Academic</option>
+                    <option value="legal">Legal</option>
+                  </select>
+                </div>
+
+                <div className="space-y-1.5">
+                  <div className="caption-4 font-mono text-[var(--text-muted)]">
+                    Select indexed backend PDFs (optional at creation):
+                  </div>
+                  {uploadedDocuments.length === 0 ? (
+                    <div className="caption-4 text-[var(--text-secondary)]">
+                      No backend PDFs indexed yet. Upload a PDF above first.
+                    </div>
+                  ) : (
+                    <div className="max-h-36 overflow-y-auto space-y-1.5 pr-1">
+                      {uploadedDocuments.map((doc) => {
+                        const checked = collectionSelectedDocIds.includes(doc.id);
+                        return (
+                          <label
+                            key={doc.id}
+                            className="flex items-center gap-2 p-2 rounded-lg bg-[var(--surface-card)] border border-[var(--border-subtle)] caption-3 cursor-pointer"
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => handleToggleDraftDocument(doc.id)}
+                            />
+                            <span className="text-[var(--text-primary)] truncate">
+                              {doc.title}
+                            </span>
+                            <span className="ml-auto font-mono text-[var(--text-muted)] shrink-0">
+                              {doc.id.slice(0, 8)}
+                            </span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                {collectionError && (
+                  <div role="alert" className="caption-3 text-[var(--action-primary)]">
+                    {collectionError}
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  className="button-sm w-full py-2 px-3 bg-[var(--action-primary)] text-[var(--text-primary)] rounded-lg hover:opacity-90 cursor-pointer"
+                >
+                  Create collection
+                </button>
+              </form>
+
+              <div className="lg:col-span-7 space-y-3">
+                {collections.length === 0 ? (
+                  <div className="p-6 bg-[var(--surface-card-inset)] border border-[var(--border-subtle)] rounded-2xl caption-2 text-[var(--text-secondary)]">
+                    No collections saved yet. Create a collection to group indexed backend documents by domain and query them in Copilot.
+                  </div>
+                ) : (
+                  collections.map((col) => {
+                    const isActive = col.id === activeCollectionId;
+                    return (
+                      <div
+                        key={col.id}
+                        className={`p-4 rounded-2xl border space-y-3 ${
+                          isActive
+                            ? 'bg-[var(--surface-card-elevated)] border-[var(--border-sand)]/40'
+                            : 'bg-[var(--surface-card-inset)] border-[var(--border-subtle)]'
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <span className="title-4 text-[var(--text-primary)]">
+                              {col.name}
+                            </span>
+                            <span className="px-2 py-0.5 rounded-md bg-[var(--surface-card)] border border-[var(--border-card)] caption-4 font-mono text-[var(--text-metadata)] uppercase">
+                              {col.domain}
+                            </span>
+                            <span className="caption-4 font-mono text-[var(--text-secondary)]">
+                              {col.documentIds.length} doc
+                              {col.documentIds.length === 1 ? '' : 's'}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => onOpenCollectionInCopilot(col.id)}
+                              className="button-xsm py-1.5 px-3 bg-[var(--action-primary)] text-[var(--text-primary)] rounded-lg flex items-center gap-1.5 cursor-pointer"
+                            >
+                              <span>Open in Copilot</span>
+                              <ArrowRight size={14} />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onDeleteCollection(col.id)}
+                              aria-label={`Delete collection ${col.name}`}
+                              className="p-1.5 rounded-lg bg-[var(--surface-card)] border border-[var(--border-card)] text-[var(--text-secondary)] hover:text-[var(--action-primary)] cursor-pointer"
+                            >
+                              <Trash size={14} />
+                            </button>
+                          </div>
+                        </div>
+
+                        {uploadedDocuments.length > 0 && (
+                          <div className="flex flex-wrap gap-2">
+                            {uploadedDocuments.map((doc) => {
+                              const included = col.documentIds.includes(doc.id);
+                              return (
+                                <button
+                                  key={doc.id}
+                                  type="button"
+                                  onClick={() =>
+                                    onToggleCollectionDocument(col.id, doc.id)
+                                  }
+                                  aria-pressed={included}
+                                  className={`caption-4 font-mono py-1 px-2.5 rounded-md border transition-colors cursor-pointer ${
+                                    included
+                                      ? 'bg-[var(--surface-forest)] text-[var(--text-primary)] border-[var(--border-sand)]/50'
+                                      : 'bg-[var(--surface-card)] text-[var(--text-muted)] border-[var(--border-subtle)] hover:text-[var(--text-primary)]'
+                                  }`}
+                                >
+                                  {included ? '✓ ' : '+ '}
+                                  {doc.title} ({doc.id.slice(0, 8)})
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          </div>
 
           {/* Live AI Structured Claim Extractor & Extracted Claims Registry */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 pt-6 border-t border-[var(--border-subtle)]">
@@ -720,8 +953,6 @@ export const DocumentIntelligenceView: React.FC<
               </div>
             </div>
           </div>
-        </>
-      )}
     </div>
   );
 };

@@ -1211,4 +1211,283 @@ def test_extract_supporting_verbatim_span_bounds_oversized_table_blocks() -> Non
     assert "28.4 BLEU" in extracted
 
 
+def test_copilot_bounds_conversation_history_and_orders_question_before_evidence(
+    monkeypatch,
+) -> None:
+    from app.services import copilot
+
+    observed_prompts: list[str] = []
+    source_text = (
+        "The big transformer model outperforms prior ensembles with a BLEU score of 28.4."
+    )
+    app.dependency_overrides[get_db] = lambda: None
+    monkeypatch.setattr(
+        copilot,
+        "search_hybrid",
+        lambda *_args, **_kwargs: [
+            RetrievedPassage(
+                document_id="DOC-PAPER",
+                document_title="attention-is-all-you-need",
+                jurisdiction=None,
+                page_number=8,
+                section_reference="6.1 Machine Translation",
+                content=source_text,
+                source_page_text=source_text,
+                relevance_score=0.9,
+                publication_date=None,
+                commencement_date=None,
+                effective_from=None,
+                effective_until=None,
+            )
+        ],
+    )
+
+    valid_output = CopilotModelOutput(
+        assumedDateUsed="2026-12-04",
+        abstentionTriggered=False,
+        directStatutorySummary="The big transformer achieved 28.4 BLEU.",
+        contextualInference="It outperformed prior reported ensembles.",
+        citations=[
+            CopilotModelCitation(
+                evidenceIndex=1,
+                verbatimQuote=source_text,
+                roleInAnswer="Reports the 28.4 BLEU score.",
+            )
+        ],
+        verificationNotice="Verified.",
+    )
+
+    def fake_generate(prompt, *, system_instruction, output_format):
+        observed_prompts.append(prompt)
+        return LLMGeneration(
+            model="qwen2.5:3b", response=valid_output.model_dump_json(by_alias=True)
+        )
+
+    service = Mock()
+    service.generate = AsyncMock(side_effect=fake_generate)
+    app.dependency_overrides[get_ollama_service] = lambda: service
+
+    history = [
+        {
+            "question": f"OLD_TURN_MARKER_{idx}",
+            "directStatutorySummary": "Older answer " + ("filler " * 60),
+        }
+        for idx in range(1, 5)
+    ] + [
+        {
+            "question": "LATEST_TURN_5",
+            "directStatutorySummary": "Recent answer five " + ("detail " * 60),
+        },
+        {
+            "question": "LATEST_TURN_6",
+            "directStatutorySummary": "Recent answer six.",
+        },
+    ]
+
+    response = client.post(
+        "/api/v1/copilot/",
+        json={
+            "query": "What BLEU score did the big model achieve?",
+            "domain": "academic",
+            "conversationHistory": history,
+        },
+    )
+    assert response.status_code == 200
+    assert len(observed_prompts) == 1
+    prompt_with_history = observed_prompts[0]
+    assert "OLD_TURN_MARKER_1" not in prompt_with_history
+    assert "OLD_TURN_MARKER_4" not in prompt_with_history
+    assert "LATEST_TURN_5" in prompt_with_history
+    assert "LATEST_TURN_6" in prompt_with_history
+    assert prompt_with_history.index("PRIOR CONVERSATION CONTEXT") < prompt_with_history.index(
+        "USER QUESTION:"
+    )
+    assert prompt_with_history.index("USER QUESTION:") < prompt_with_history.index(
+        "SELECTED PAPER EVIDENCE"
+    )
+
+    # Empty history must omit the conversation context block entirely.
+    observed_prompts.clear()
+    empty_response = client.post(
+        "/api/v1/copilot/",
+        json={
+            "query": "What BLEU score did the big model achieve?",
+            "domain": "academic",
+            "conversationHistory": [],
+        },
+    )
+    assert empty_response.status_code == 200
+    assert "PRIOR CONVERSATION CONTEXT" not in observed_prompts[0]
+
+
+def test_copilot_retries_once_after_validation_error_and_recovers(
+    monkeypatch,
+) -> None:
+    from app.services import copilot
+
+    observed_prompts: list[str] = []
+    passage_one = "Table 2 reports BLEU score 28.4 on WMT 2014 English-to-German."
+    passage_two = "References and appendix citations appear on page ten."
+    app.dependency_overrides[get_db] = lambda: None
+    monkeypatch.setattr(
+        copilot,
+        "search_hybrid",
+        lambda *_args, **_kwargs: [
+            RetrievedPassage(
+                document_id="DOC-PAPER",
+                document_title="attention-is-all-you-need",
+                jurisdiction=None,
+                page_number=8,
+                section_reference="6.1",
+                content=passage_one,
+                source_page_text=passage_one,
+                relevance_score=0.9,
+                publication_date=None,
+                commencement_date=None,
+                effective_from=None,
+                effective_until=None,
+            ),
+            RetrievedPassage(
+                document_id="DOC-PAPER",
+                document_title="attention-is-all-you-need",
+                jurisdiction=None,
+                page_number=10,
+                section_reference="References",
+                content=passage_two,
+                source_page_text=passage_two,
+                relevance_score=0.7,
+                publication_date=None,
+                commencement_date=None,
+                effective_from=None,
+                effective_until=None,
+            ),
+        ],
+    )
+
+    bad_first_attempt = CopilotModelOutput(
+        assumedDateUsed="2026-12-04",
+        abstentionTriggered=False,
+        directStatutorySummary="The BLEU score is 28.4.",
+        contextualInference="Reported in Table 2.",
+        citations=[
+            CopilotModelCitation(
+                evidenceIndex=2,
+                verbatimQuote=passage_one,
+                roleInAnswer="Wrong evidenceIndex on first attempt.",
+            )
+        ],
+        verificationNotice="Verified.",
+    )
+    fixed_second_attempt = CopilotModelOutput(
+        assumedDateUsed="2026-12-04",
+        abstentionTriggered=False,
+        directStatutorySummary="The BLEU score is 28.4.",
+        contextualInference="Reported in Table 2.",
+        citations=[
+            CopilotModelCitation(
+                evidenceIndex=1,
+                verbatimQuote=passage_one,
+                roleInAnswer="Correct evidenceIndex on retry.",
+            )
+        ],
+        verificationNotice="Verified.",
+    )
+    outputs = [
+        bad_first_attempt.model_dump_json(by_alias=True),
+        fixed_second_attempt.model_dump_json(by_alias=True),
+    ]
+
+    def fake_generate(prompt, *, system_instruction, output_format):
+        observed_prompts.append(prompt)
+        return LLMGeneration(model="qwen2.5:3b", response=outputs.pop(0))
+
+    service = Mock()
+    service.generate = AsyncMock(side_effect=fake_generate)
+    app.dependency_overrides[get_ollama_service] = lambda: service
+
+    response = client.post(
+        "/api/v1/copilot/",
+        json={
+            "query": "What BLEU score is reported?",
+            "domain": "academic",
+            "conversationHistory": [
+                {"question": "Earlier turn", "directStatutorySummary": "Earlier summary."}
+            ],
+        },
+    )
+
+    assert response.status_code == 200
+    assert service.generate.await_count == 2
+    assert "VALIDATION CORRECTION REQUIRED" not in observed_prompts[0]
+    assert "VALIDATION CORRECTION REQUIRED" in observed_prompts[1]
+    assert response.json()["citations"][0]["page"] == 8
+    assert response.json()["citations"][0]["verbatimQuote"] == passage_one
+
+
+def test_copilot_still_rejects_502_when_retry_fails_numeric_and_negation_checks(
+    monkeypatch,
+) -> None:
+    from app.services import copilot
+
+    source_text = (
+        "Every employer shall constitute a Safety Committee within 60 days "
+        "of notification."
+    )
+    app.dependency_overrides[get_db] = lambda: None
+    monkeypatch.setattr(
+        copilot,
+        "search_hybrid",
+        lambda *_args, **_kwargs: [
+            RetrievedPassage(
+                document_id="DOC-A",
+                document_title="Sample Act",
+                jurisdiction="Central",
+                page_number=1,
+                section_reference="Section 1",
+                content=source_text,
+                source_page_text=source_text,
+                relevance_score=0.9,
+                publication_date=None,
+                commencement_date=None,
+                effective_from=None,
+                effective_until=None,
+            )
+        ],
+    )
+    altered_number_output = CopilotModelOutput(
+        assumedDateUsed="2026-12-04",
+        abstentionTriggered=False,
+        directStatutorySummary="Safety Committee is required within 45 days.",
+        contextualInference="Based on Section 1.",
+        citations=[
+            CopilotModelCitation(
+                evidenceIndex=1,
+                verbatimQuote="Every employer shall constitute a Safety Committee within 45 days of notification.",
+                roleInAnswer="Altered number.",
+            )
+        ],
+        verificationNotice="Verified.",
+    )
+    service = Mock()
+    service.generate = AsyncMock(
+        return_value=LLMGeneration(
+            model="qwen2.5:3b",
+            response=altered_number_output.model_dump_json(by_alias=True),
+        )
+    )
+    app.dependency_overrides[get_ollama_service] = lambda: service
+
+    response = client.post(
+        "/api/v1/copilot/",
+        json={"query": "Within how many days must a Safety Committee be formed?"},
+    )
+
+    assert response.status_code == 502
+    assert response.json() == {
+        "detail": "The model returned output that failed validation."
+    }
+    assert service.generate.await_count == 2
+
+
+
 
