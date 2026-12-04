@@ -21,10 +21,9 @@ For each answer:
 - Cite only the 1 to 3 most directly relevant evidence passages needed to support your
   answer using `evidenceIndex` (the 1-based integer index of the single evidence object
   supporting that claim); do not list marginally relevant passages just to cover every block.
-- Copy `verbatimQuote` character-for-character from a single contiguous sentence in that
-  evidence object's `text` (maximum 300 characters). Prefer complete prose sentences over
-  table cells, and never combine separate table rows with prose, repeat phrases, or copy
-  an incomplete trailing sentence fragment.
+- Copy `verbatimQuote` character-for-character as one complete prose sentence (with a
+  subject and verb, maximum 300 characters) from one contiguous place in that evidence
+  object's `text`. Never repeat phrases or copy incomplete trailing fragments.
 - If the evidence does not support an answer, set `abstentionTriggered` to true, leave
   `citations` empty, and state the gap concisely.
 - When `abstentionTriggered` is false, provide non-empty `directStatutorySummary`,
@@ -59,10 +58,9 @@ For each answer:
 - Cite only the 1 to 3 most directly relevant evidence passages needed to support your
   answer using `evidenceIndex` (the 1-based integer index of the single evidence object
   supporting that claim); do not list marginally relevant passages just to cover every block.
-- Copy `verbatimQuote` character-for-character from a single contiguous sentence in that
-  evidence object's `text` (maximum 300 characters). Prefer complete prose sentences over
-  table cells, and never combine separate table rows with prose, repeat phrases, or copy
-  an incomplete trailing sentence fragment.
+- Copy `verbatimQuote` character-for-character as one complete prose sentence (with a
+  subject and verb, maximum 300 characters) from one contiguous place in that evidence
+  object's `text`. Never repeat phrases or copy incomplete trailing fragments.
 - If the evidence does not support an answer, set `abstentionTriggered` to true, leave
   `citations` empty, and state the evidence gap concisely.
 - When `abstentionTriggered` is false, provide non-empty `directStatutorySummary`,

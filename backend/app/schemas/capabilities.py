@@ -71,8 +71,8 @@ class CopilotModelCitation(APIModel):
         min_length=1,
         max_length=300,
         description=(
-            "Exact verbatim complete sentence from one contiguous prose location in that "
-            "evidence block's text, maximum 300 characters; never splice table cells or repeat phrases."
+            "One complete prose sentence (with subject and verb) copied verbatim from a "
+            "single contiguous location in that evidence block's text, maximum 300 characters."
         ),
     )
     role_in_answer: str = Field(

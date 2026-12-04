@@ -32,6 +32,7 @@ class Settings(BaseSettings):
     OLLAMA_TEMPERATURE: float = Field(default=0.0, ge=0.0)
     OLLAMA_NUM_CTX: int = Field(default=8192, gt=0)
     OLLAMA_SEED: int = 42
+    OLLAMA_REPEAT_PENALTY: float = Field(default=1.05, gt=0.0)
     SENTENCE_TRANSFORMER_MODEL_NAME: str = ""
     CROSS_ENCODER_MODEL_NAME: str = ""
     PRELOAD_LOCAL_MODELS: bool = False

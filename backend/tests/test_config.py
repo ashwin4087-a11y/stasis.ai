@@ -13,6 +13,7 @@ def test_ollama_settings_have_local_defaults() -> None:
     assert config.OLLAMA_TEMPERATURE == 0.0
     assert config.OLLAMA_NUM_CTX == 8192
     assert config.OLLAMA_SEED == 42
+    assert config.OLLAMA_REPEAT_PENALTY == 1.05
 
 
 def test_ollama_settings_can_be_overridden() -> None:
@@ -24,6 +25,7 @@ def test_ollama_settings_can_be_overridden() -> None:
         OLLAMA_TEMPERATURE=0.2,
         OLLAMA_NUM_CTX=4096,
         OLLAMA_SEED=99,
+        OLLAMA_REPEAT_PENALTY=1.2,
     )
 
     assert config.OLLAMA_BASE_URL == "http://127.0.0.1:11435"
@@ -32,6 +34,7 @@ def test_ollama_settings_can_be_overridden() -> None:
     assert config.OLLAMA_TEMPERATURE == 0.2
     assert config.OLLAMA_NUM_CTX == 4096
     assert config.OLLAMA_SEED == 99
+    assert config.OLLAMA_REPEAT_PENALTY == 1.2
 
 
 def test_ollama_timeout_must_be_positive() -> None:
@@ -41,6 +44,8 @@ def test_ollama_timeout_must_be_positive() -> None:
         Settings(_env_file=None, OLLAMA_NUM_CTX=0)
     with pytest.raises(ValidationError):
         Settings(_env_file=None, OLLAMA_TEMPERATURE=-0.1)
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, OLLAMA_REPEAT_PENALTY=0)
 
 
 def test_retrieval_threshold_defaults_and_overrides() -> None:

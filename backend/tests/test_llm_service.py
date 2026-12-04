@@ -27,7 +27,7 @@ def test_generate_sends_configured_model_and_returns_response() -> None:
             "model": "qwen2.5:7b",
             "prompt": "Explain an offer.",
             "stream": False,
-            "options": {"temperature": 0.0, "num_ctx": 8192, "seed": 42},
+            "options": {"temperature": 0.0, "num_ctx": 8192, "seed": 42, "repeat_penalty": 1.05},
         }
         return httpx.Response(
             200,
@@ -54,7 +54,7 @@ def test_generate_includes_optional_system_instruction_and_json_schema() -> None
             "model": "qwen2.5:3b",
             "prompt": "Answer using the evidence.",
             "stream": False,
-            "options": {"temperature": 0.1, "num_ctx": 4096, "seed": 7},
+            "options": {"temperature": 0.1, "num_ctx": 4096, "seed": 7, "repeat_penalty": 1.15},
             "system": "Use only the supplied evidence.",
             "format": output_schema,
         }
@@ -69,6 +69,7 @@ def test_generate_includes_optional_system_instruction_and_json_schema() -> None
         OLLAMA_TEMPERATURE=0.1,
         OLLAMA_NUM_CTX=4096,
         OLLAMA_SEED=7,
+        OLLAMA_REPEAT_PENALTY=1.15,
     )
 
     result = asyncio.run(

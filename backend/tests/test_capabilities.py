@@ -1110,3 +1110,105 @@ def test_copilot_rejects_spliced_table_metrics_with_altered_numbers(monkeypatch)
     assert response.status_code == 502
 
 
+def test_copilot_rejects_repeated_table_loop_quotations(monkeypatch) -> None:
+    from app.services import copilot
+
+    source_text = (
+        "ConvS2S Ensemble [9] 26.36 41.29 7.7 · 1019 1.2 · 1021\n"
+        "Transformer (big) 28.4 41.8 2.3 · 1019\n"
+        "On the WMT 2014 English-to-German translation task, the big transformer model "
+        "establishes a new state-of-the-art BLEU score of 28.4."
+    )
+    app.dependency_overrides[get_db] = lambda: None
+    monkeypatch.setattr(
+        copilot,
+        "search_hybrid",
+        lambda *_args, **_kwargs: [
+            RetrievedPassage(
+                document_id="PAPER-1",
+                document_title="attention-is-all-you-need",
+                jurisdiction=None,
+                page_number=8,
+                section_reference="6.1 Machine Translation",
+                content=source_text,
+                source_page_text=source_text,
+                relevance_score=0.95,
+                publication_date=None,
+                commencement_date=None,
+                effective_from=None,
+                effective_until=None,
+            )
+        ],
+    )
+    repeated = (
+        "Transformer (big) 28.4 41.8 2.3 · 1019 1.2 · 1021 " * 5
+    ).strip()[:300]
+    bad_output = CopilotModelOutput(
+        assumedDateUsed="2026-12-04",
+        abstentionTriggered=False,
+        directStatutorySummary="The Transformer big model achieved 28.4 BLEU.",
+        contextualInference="It outperformed prior ensembles.",
+        citations=[
+            CopilotModelCitation(
+                evidenceIndex=1,
+                verbatimQuote=repeated,
+                roleInAnswer="Reports Table 2 BLEU score.",
+            )
+        ],
+        verificationNotice="Verified.",
+    )
+    service = Mock()
+    service.generate = AsyncMock(
+        return_value=LLMGeneration(
+            model="qwen2.5:3b", response=bad_output.model_dump_json(by_alias=True)
+        )
+    )
+    app.dependency_overrides[get_ollama_service] = lambda: service
+
+    response = client.post(
+        "/api/v1/copilot/",
+        json={
+            "query": "What were the results of the English-to-German translation experiments?",
+            "domain": "academic",
+        },
+    )
+
+    assert response.status_code == 502
+
+
+def test_extract_supporting_verbatim_span_bounds_oversized_table_blocks() -> None:
+    from app.services.source_verification import extract_supporting_verbatim_span
+
+    oversized_table_block = (
+        "Model BLEU Training Cost EN-DE EN-FR ByteNet 23.75 Deep-Att 39.2 GNMT 24.6 "
+        "ConvS2S 25.16 MoE 26.03 Deep-Att Ensemble 40.4 GNMT Ensemble 26.30 ConvS2S "
+        "Ensemble 26.36 41.29 1.2 1021 Transformer base 27.3 38.1 Transformer big "
+        "28.4 41.8 2.3 1019 Residual Dropout We apply dropout to each sub-layer "
+        "output before normalization and add dropout to the embedding sums across "
+        "encoder and decoder stacks with base rate parameters and extra table notes "
+        "extending well beyond four hundred fifty characters total."
+    )
+    assert len(oversized_table_block) > 450
+
+    candidate = (
+        "Transformer big 28.4 41.8 2.3 1019 1.2 1021 Residual Dropout applies "
+        "dropout to each sub-layer output."
+    )
+    assert extract_supporting_verbatim_span(oversized_table_block, candidate) is None
+
+    # A concise prose sentence within 450 chars still grounds cleanly.
+    prose_source = (
+        f"{oversized_table_block} On the WMT 2014 English-to-German translation task, "
+        "the big transformer model outperforms prior ensembles with 28.4 BLEU."
+    )
+    prose_candidate = (
+        "on the WMT 2014 English-to-German translation task, the big transformer model "
+        "outperforms prior ensembles with 28.4 BLEU."
+    )
+    extracted = extract_supporting_verbatim_span(prose_source, prose_candidate)
+    assert extracted is not None
+    assert len(extracted) <= 450
+    assert "28.4 BLEU" in extracted
+
+
+

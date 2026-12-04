@@ -105,6 +105,8 @@ def extract_supporting_verbatim_span(
         for m in _WORD_SPAN_PATTERN.finditer(source_text)
     ]
     q_tokens = [m.group(0).lower() for m in _WORD_SPAN_PATTERN.finditer(candidate_quote)]
+    if len(q_tokens) >= 12 and len(set(q_tokens)) / len(q_tokens) < 0.45:
+        return None
     q_content = _content_tokens(candidate_quote)
 
     if len(q_tokens) >= 4 and src_tokens:
@@ -152,7 +154,8 @@ def extract_supporting_verbatim_span(
     sentences = _sentence_spans(source_text)
     windows: list[str] = []
     for i, sent in enumerate(sentences):
-        windows.append(sent)
+        if len(sent) <= 450:
+            windows.append(sent)
         if i + 1 < len(sentences):
             combined = f"{sent} {sentences[i + 1]}"
             if len(combined) <= 450 and find_verbatim_source_match(source_text, combined) is not None:

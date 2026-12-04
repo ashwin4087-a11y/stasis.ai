@@ -63,6 +63,7 @@ class OllamaLLMService:
                 "temperature": self._config.OLLAMA_TEMPERATURE,
                 "num_ctx": self._config.OLLAMA_NUM_CTX,
                 "seed": self._config.OLLAMA_SEED,
+                "repeat_penalty": self._config.OLLAMA_REPEAT_PENALTY,
             },
         }
         if system_instruction is not None:
