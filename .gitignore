@@ -33,5 +33,5 @@ Thumbs.db
 *.log
 *.swp
 
-# AI Studio exports and duplicate generated assets
+# Legacy generated image exports
 /public/assets/aistudio/

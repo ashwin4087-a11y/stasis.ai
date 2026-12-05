@@ -375,8 +375,14 @@ export default function App() {
     return found?.label || 'Workspace';
   };
 
+  const isCopilotViewport = activeSection === 'research';
+
   return (
-    <div className="min-h-screen bg-[var(--surface-page)] text-[var(--text-primary)] flex overflow-x-hidden">
+    <div
+      className={`bg-[var(--surface-page)] text-[var(--text-primary)] flex overflow-x-hidden ${
+        isCopilotViewport ? 'h-screen overflow-hidden' : 'min-h-screen'
+      }`}
+    >
       {/* Skip to content link (B10 requirement) */}
       <a
         href="#workspace-main-content"
@@ -388,7 +394,9 @@ export default function App() {
       {/* Dashboard Sidebar (Deep Forest Navigation hierarchy with Sand Beige active indicator) */}
       <aside
         aria-label="Workspace navigation"
-        className={`fixed inset-y-0 left-0 z-40 w-[264px] bg-[var(--surface-nav)] text-[var(--text-primary)] border-r border-[var(--border-forest)] flex flex-col justify-between transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] lg:static lg:translate-x-0 ${
+        className={`fixed inset-y-0 left-0 z-40 w-[264px] bg-[var(--surface-nav)] text-[var(--text-primary)] border-r border-[var(--border-forest)] flex flex-col justify-between transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] lg:static lg:translate-x-0 shrink-0 ${
+          isCopilotViewport ? 'h-full overflow-y-auto' : ''
+        } ${
           mobileSidebarOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
@@ -543,59 +551,65 @@ export default function App() {
       </aside>
 
       {/* Main Content Area on Approved Dark Background (--surface-page: #181818) */}
-      <div className="flex-1 flex flex-col min-w-0">
-        {/* Document Workspace Top Navigation Bar */}
-        <header className="sticky top-0 z-30 flex items-center justify-between gap-4 px-6 py-3 bg-[var(--surface-nav)]/95 backdrop-blur-md border-b border-[var(--border-forest)]">
-          <div className="flex items-center gap-3">
-            <button
-              type="button"
-              onClick={() => setMobileSidebarOpen(true)}
-              className="lg:hidden p-2 text-[var(--text-primary)] bg-[var(--surface-forest)] border border-[var(--border-forest)] rounded-lg active:scale-[0.98] transition-[transform,opacity] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer"
-              aria-label="Open navigation menu"
-            >
-              <List size={16} />
-            </button>
-            <div className="lg:hidden">
-              <BrandLogo
-                size="sm"
-                onClick={() => handleSelectWorkspaceSection('overview')}
-                ariaLabel="Workspace overview"
-              />
+      <div
+        className={`flex-1 flex flex-col min-w-0 ${
+          isCopilotViewport ? 'min-h-0 h-full overflow-hidden' : ''
+        }`}
+      >
+        {!isCopilotViewport && (
+          <header className="sticky top-0 z-30 flex items-center justify-between gap-4 px-6 py-3 bg-[var(--surface-nav)]/95 backdrop-blur-md border-b border-[var(--border-forest)]">
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setMobileSidebarOpen(true)}
+                className="lg:hidden p-2 text-[var(--text-primary)] bg-[var(--surface-forest)] border border-[var(--border-forest)] rounded-lg active:scale-[0.98] transition-[transform,opacity] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer"
+                aria-label="Open navigation menu"
+              >
+                <List size={16} />
+              </button>
+              <div className="lg:hidden">
+                <BrandLogo
+                  size="sm"
+                  onClick={() => handleSelectWorkspaceSection('overview')}
+                  ariaLabel="Workspace overview"
+                />
+              </div>
+              <div className="hidden sm:flex items-center gap-2.5">
+                <strong className="title-4 text-[var(--text-primary)]">
+                  {getSectionLabel(activeSection)}
+                </strong>
+                {activeCollection && (
+                  <span className="px-2 py-0.5 rounded-md bg-[var(--surface-forest)] border border-[var(--border-sand)]/30 caption-4 font-mono text-[var(--text-secondary)]">
+                    {activeCollection.name} · {activeCollection.domain}
+                  </span>
+                )}
+              </div>
             </div>
-            <div className="hidden sm:flex items-center gap-2 caption-2 font-mono text-[var(--text-secondary)]">
-              <span>Workspace</span>
-              {activeCollection && (
-                <>
-                  <span>/</span>
-                  <span>{activeCollection.name}</span>
-                </>
-              )}
-              <span>/</span>
-              <strong className="text-[var(--text-primary)] font-semibold border-b border-[var(--border-sand)] pb-0.5">
-                {getSectionLabel(activeSection)}
-              </strong>
-            </div>
-          </div>
 
-          <div className="flex items-center gap-3 shrink-0">
-            <span className="hidden sm:inline-block caption-2 font-mono text-[var(--text-metadata)]">
-              {documents.length} Documents · {collections.length} Collections
-            </span>
-            <MagneticButton
-              type="button"
-              onClick={() => handleSelectWorkspaceSection('research')}
-              className="button-xsm py-2 px-3 text-[var(--text-primary)] bg-[var(--action-primary)] hover:opacity-90 rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              Ask copilot
-            </MagneticButton>
-          </div>
-        </header>
+            <div className="flex items-center gap-3 shrink-0">
+              <span className="hidden md:inline-block caption-4 font-mono text-[var(--text-metadata)]">
+                {documents.length} docs · {collections.length} collections
+              </span>
+              <MagneticButton
+                type="button"
+                onClick={() => handleSelectWorkspaceSection('research')}
+                className="button-xsm py-2 px-3 text-[var(--text-primary)] bg-[var(--action-primary)] hover:opacity-90 rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                Open copilot
+              </MagneticButton>
+            </div>
+          </header>
+        )}
 
         {/* Active Workspace Screen Viewport */}
         <main
           id="workspace-main-content"
           ref={mainViewportRef}
-          className="flex-1 max-w-[1320px] w-full mx-auto px-4 sm:px-6 py-8"
+          className={
+            isCopilotViewport
+              ? 'flex-1 min-h-0 flex flex-col overflow-hidden w-full'
+              : 'flex-1 max-w-[1320px] w-full mx-auto px-4 sm:px-6 py-8'
+          }
         >
           {activeSection === 'overview' && (
             <WorkspaceOverviewView
@@ -647,6 +661,7 @@ export default function App() {
               collections={collections}
               activeCollectionId={activeCollectionId}
               onSelectCollection={setActiveCollectionId}
+              onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
             />
           )}
 
@@ -676,26 +691,28 @@ export default function App() {
           {activeSection === 'architecture' && <ArchitectureBlueprintView />}
         </main>
 
-        {/* Institutional Legal Posture Footer with Official BrandLogo */}
-        <footer className="mt-12 border-t border-[var(--border-subtle)] bg-[var(--surface-footer)] px-6 py-4 caption-2 text-[var(--text-secondary)]">
-          <div className="max-w-[1320px] mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="flex items-center gap-3">
-              <BrandLogo
-                size="sm"
-                onClick={() => {
-                  setViewMode('landing');
-                  scrollToTop();
-                }}
-              />
-              <span>
-                Evidence-grounded research intelligence workspace
-              </span>
+        {/* Institutional Legal Posture Footer with Official BrandLogo (omitted in full-viewport Copilot mode) */}
+        {!isCopilotViewport && (
+          <footer className="mt-12 border-t border-[var(--border-subtle)] bg-[var(--surface-footer)] px-6 py-4 caption-2 text-[var(--text-secondary)]">
+            <div className="max-w-[1320px] mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="flex items-center gap-3">
+                <BrandLogo
+                  size="sm"
+                  onClick={() => {
+                    setViewMode('landing');
+                    scrollToTop();
+                  }}
+                />
+                <span>
+                  Evidence-grounded research intelligence workspace
+                </span>
+              </div>
+              <div className="text-[var(--text-muted)]">
+                Verification notice: STASIS identifies potential inconsistencies with page cited evidence; it does not determine legal validity or replace professional legal counsel.
+              </div>
             </div>
-            <div className="text-[var(--text-muted)]">
-              Verification notice: STASIS identifies potential inconsistencies with page cited evidence; it does not determine legal validity or replace professional legal counsel.
-            </div>
-          </div>
-        </footer>
+          </footer>
+        )}
       </div>
     </div>
   );

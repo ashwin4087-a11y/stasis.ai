@@ -20,7 +20,13 @@ from app.schemas.capabilities import (
     PolicyAuditResult,
     TimeConstraint,
 )
-from app.services.llm_service import LLMGeneration
+from app.core.errors import ModelOutputError
+from app.services.llm_service import (
+    LLMGeneration,
+    OllamaProviderError,
+    OllamaTimeoutError,
+    OllamaUnavailableError,
+)
 from app.services.retrieval import RetrievedPassage
 
 client = TestClient(app)
@@ -113,9 +119,9 @@ def test_claim_extraction_rejects_malformed_input() -> None:
     assert response.status_code == 422
 
 
-def test_missing_gemini_configuration_is_reported(monkeypatch) -> None:
-    monkeypatch.setattr(settings, "GEMINI_API_KEY", "")
-    monkeypatch.setattr(settings, "GEMINI_MODEL_NAME", "")
+def test_missing_ollama_configuration_is_reported(monkeypatch) -> None:
+    monkeypatch.setattr(settings, "OLLAMA_BASE_URL", "")
+    monkeypatch.setattr(settings, "OLLAMA_MODEL", "")
 
     response = client.post(
         "/api/v1/claims/extract",
@@ -129,7 +135,101 @@ def test_missing_gemini_configuration_is_reported(monkeypatch) -> None:
     )
 
     assert response.status_code == 503
-    assert "GEMINI_API_KEY" in response.json()["detail"]
+    assert "OLLAMA_BASE_URL" in response.json()["detail"]
+
+
+@pytest.mark.parametrize(
+    ("error", "expected_status"),
+    [
+        (OllamaUnavailableError("down"), 503),
+        (OllamaTimeoutError("timed out"), 504),
+        (OllamaProviderError("500"), 502),
+        (ModelOutputError("bad json"), 502),
+    ],
+)
+def test_migrated_capabilities_map_ollama_errors(
+    monkeypatch, error: Exception, expected_status: int
+) -> None:
+    from app.services import (
+        agent_workflow,
+        claim_extraction,
+        legal_reasoning,
+        policy_audit,
+    )
+
+    def _raise(**_kwargs):
+        raise error
+
+    app.dependency_overrides[get_db] = lambda: None
+    monkeypatch.setattr(
+        agent_workflow,
+        "search_hybrid",
+        lambda *_args, **_kwargs: [
+            RetrievedPassage(
+                document_id="DOC-A",
+                document_title="Sample Act",
+                jurisdiction="Central",
+                page_number=1,
+                section_reference="Section 1",
+                content="Every employer shall constitute a Safety Committee.",
+                source_page_text="Every employer shall constitute a Safety Committee.",
+                relevance_score=0.9,
+                publication_date=None,
+                commencement_date=None,
+                effective_from=None,
+                effective_until=None,
+            )
+        ],
+    )
+    for mod in (claim_extraction, policy_audit, legal_reasoning, agent_workflow):
+        monkeypatch.setattr(mod, "generate_json", _raise)
+
+    claims_resp = client.post(
+        "/api/v1/claims/extract",
+        json={
+            "documentTitle": "Sample Act",
+            "section": "Section 1",
+            "page": 1,
+            "rawText": "Source text.",
+            "jurisdiction": "Central",
+        },
+    )
+    audit_resp = client.post(
+        "/api/v1/policy-audit/",
+        json={
+            "policyText": "Company policy text.",
+            "obligations": [{"obligationId": "OB-1", "title": "Safety Committee"}],
+        },
+    )
+    compare_resp = client.post(
+        "/api/v1/findings/compare",
+        json={
+            "asOfDate": "2025-01-01",
+            "provisionA": {
+                "documentId": "A",
+                "documentTitle": "Act A",
+                "section": "Sec 1",
+                "page": 1,
+                "text": "Text A",
+            },
+            "provisionB": {
+                "documentId": "B",
+                "documentTitle": "Act B",
+                "section": "Sec 2",
+                "page": 1,
+                "text": "Text B",
+            },
+        },
+    )
+    workflow_resp = client.post(
+        "/api/v1/agent-workflow/",
+        json={"researchObjective": "Safety Committee obligations"},
+    )
+
+    assert claims_resp.status_code == expected_status
+    assert audit_resp.status_code == expected_status
+    assert compare_resp.status_code == expected_status
+    assert workflow_resp.status_code == expected_status
 
 
 def test_copilot_sends_only_selected_evidence_and_verifies_citations(monkeypatch) -> None:

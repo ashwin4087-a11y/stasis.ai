@@ -23,9 +23,7 @@ class Settings(BaseSettings):
     MAX_UPLOAD_SIZE_MB: int = 25
     MAX_CHUNK_CHARS: int = 1600
 
-    # External LLM key and model configuration (kept in environment variables)
-    GEMINI_API_KEY: str = ""
-    GEMINI_MODEL_NAME: str = ""
+    # Local Ollama LLM configuration
     OLLAMA_BASE_URL: str = "http://localhost:11434"
     OLLAMA_MODEL: str = "qwen2.5:3b"
     OLLAMA_TIMEOUT_SECONDS: float = Field(default=120.0, gt=0)

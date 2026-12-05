@@ -215,3 +215,13 @@ The following implementation has since been added:
   dependencies installed, so its missing-import diagnostics are not a valid
   reflection of the Python 3.11 terminal environment; terminal pytest is the
   verified test evidence.
+
+## Fully local completion status (2026-12-04)
+
+- The historical audit above records the earlier migration snapshot.
+- `server.ts`, `backend/app/services/gemini.py`, `google-genai`, `@google/genai`,
+  `GEMINI_API_KEY`, `GEMINI_MODEL_NAME`, and `APP_URL` have now been removed.
+- `npm run dev` runs Vite directly, and all backend LLM capabilities (`copilot`,
+  `copilot/generate`, `claims/extract`, `policy-audit`, `findings/compare`, and
+  `agent-workflow`) use local Ollama (`qwen2.5:3b`) with local Sentence Transformers
+  and PostgreSQL/pgvector.

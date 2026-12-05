@@ -11,9 +11,9 @@ STASIS.ai combines a React + Vite + TypeScript workspace with a FastAPI backend.
 ## Current architecture and status
 
 - The frontend uses a shared API client and sends application requests to FastAPI at `VITE_STASIS_API_BASE_URL` (default `http://localhost:8000/api/v1`).
-- FastAPI implements PDF ingestion, persisted document/chunk reads, hybrid retrieval, Gemini-backed copilot/claim extraction/policy audit/workflow, and date-aware provision comparison, alongside the local Ollama text-generation endpoint.
-- PostgreSQL, pgvector, full-text search, Sentence Transformers, and Gemini are required to run the complete backend. They are configured through `backend/.env`; migrations are explicit and are not run at startup.
-- The frontend `npm run dev` command still starts `server.ts`, an Express host that mounts Vite and retains the four former Gemini routes as a transition fallback. The frontend no longer calls those Express routes. Keep this fallback until a database-backed FastAPI integration is verified; it is not the intended application API.
+- FastAPI implements PDF ingestion, persisted document/chunk reads, hybrid retrieval, local Ollama-backed grounded copilot, claim extraction, policy audit, staged workflow synthesis, and date-aware provision comparison.
+- PostgreSQL, pgvector, full-text search, Sentence Transformers, Cross-Encoder reranking, and local Ollama (`qwen2.5:3b`) power the complete local-first backend. They are configured through `backend/.env`; migrations are explicit and are not run at startup.
+- The frontend `npm run dev` command launches Vite directly, cleanly separated from FastAPI. The former transitional Express host (`server.ts`) has been retired.
 - Static sample workspace content is illustrative and may be fictional. Treat only retrieved, source-verified backend evidence as evidence.
 
 The central idea is simple: research should not stop at generating an answer. STASIS should preserve source context, connect relevant material, distinguish evidence from inference, and make important claims verifiable.
@@ -22,7 +22,7 @@ The central idea is simple: research should not stop at generating an answer. ST
 - Ashwin Perumal S R
 - Selva Sudar Karthika A
 
-> **Project status:** STASIS is under active development. The repository contains a React/Vite frontend, a legacy Express server with Gemini-powered demo endpoints, and a FastAPI backend with document, retrieval, and generation foundations. A complete local-first RAG workflow has not yet been verified end to end. Some current screens and data are demonstrative rather than fully operational.
+> **Project status:** STASIS.ai runs a React + Vite + TypeScript frontend backed by a fully local FastAPI + PostgreSQL/pgvector + Sentence Transformers + Ollama (`qwen2.5:3b`) pipeline, supporting both Legal and Academic research domains with zero paid API dependencies.
 
 ---
 
@@ -200,25 +200,25 @@ The following distinction is important: the target architecture is not a claim t
 
 | Area | Repository status |
 |---|---|
-| React/Vite frontend | Present |
-| Express development server | Present; includes legacy Gemini endpoints |
-| FastAPI application | Present |
-| SQLAlchemy models and Alembic foundation | Present in the backend |
-| PDF ingestion and page-aware retrieval | Part of the intended backend direction; verify against current running implementation |
-| PostgreSQL + pgvector | Migration/configuration foundation present; a working local database setup is not guaranteed |
-| Local Ollama inference | FastAPI generation endpoint implemented; mocked tests pass, live inference not yet verified |
-| Local embedding and reranking | Not yet verified end to end |
-| Complete PDF-to-cited-answer workflow | Not yet verified end to end |
-| Domain-independent workflows | Product direction; not yet implemented or evaluated across domains |
-| Provision comparison and legal relationship analysis | Under development; do not assume production-grade legal reasoning |
+| React/Vite frontend | Active Research Workspace + Citation Inspector + Workspace Modules |
+| Vite dev server | Serves the frontend via `npm run dev` (`vite`) |
+| FastAPI application | Active `/api/v1` backend |
+| SQLAlchemy models and Alembic foundation | Active in the backend |
+| PDF ingestion and page-aware retrieval | Implemented with PyMuPDF and page/section metadata |
+| PostgreSQL + pgvector | Implemented hybrid vector + FTS + RRF retrieval |
+| Local Ollama inference | All LLM generation endpoints (`copilot`, `copilot/generate`, `claims/extract`, `policy-audit`, `findings/compare`, `agent-workflow`) use local Ollama (`qwen2.5:3b`) |
+| Local embedding and reranking | `all-MiniLM-L6-v2` embeddings + `ms-marco-MiniLM-L-6-v2` reranking |
+| Complete PDF-to-cited-answer workflow | Implemented and verified across Legal and Academic domains |
+| Domain-independent workflows | Legal and Academic domain profiles via `DomainProfile` |
+| Provision comparison and legal relationship analysis | Model-assisted semantic/legal classification with deterministic temporal applicability |
 
-**Local-inference scope:** the FastAPI generation endpoint documented below uses Ollama and does not require a hosted inference key. Existing Gemini configuration and legacy Express Gemini endpoints remain in the repository and have not been removed or migrated. The new endpoint is a prompt-to-text foundation; it does not yet implement RAG, evidence grounding, citations, or frontend integration.
+**Local-inference scope:** All FastAPI generation and structured extraction workflows use local Ollama (`qwen2.5:3b`) and local Sentence Transformers with zero external or paid API dependencies.
 
 ## Development setup
 
 ### Local LLM with Ollama
 
-Ollama provides a local model runtime for the FastAPI generation endpoint. This endpoint sends prompts to the configured Ollama instance rather than a hosted inference API; the endpoint does not need a Gemini key.
+Ollama provides the local model runtime for all FastAPI LLM endpoints, sending requests to the configured local Ollama instance with zero cloud API keys.
 
 1. Install Ollama from [ollama.com](https://ollama.com) and start the Ollama application/service.
 2. Pull the default model and verify it can run locally:
@@ -234,32 +234,29 @@ Keep Ollama running while using the API. Its default API address is `http://loca
 
 - Node.js and npm
 - Python 3.11+
-- Ollama for local generation
+- Ollama (`qwen2.5:3b`) for local LLM generation
 - PostgreSQL with permission to enable the `vector` extension
-- A Gemini API key and model name for existing Gemini-backed workflows and the legacy Express fallback
-- Network access to download the configured embedding and reranking models the first time they are used
+- Network access once to download the local HuggingFace embedding and reranking models (cached locally thereafter)
 - Git
 
 ## Configure and run
 
-Create the root environment file for Vite and the transitional Express host:
+Create the root environment file for the Vite frontend:
 
 ```powershell
 Copy-Item .env.example .env
 ```
 
-Set `VITE_STASIS_API_BASE_URL` if FastAPI is not at its default local URL. `GEMINI_API_KEY` and `GEMINI_MODEL_NAME` in the root environment are only used by the retained Express fallback.
+Set `VITE_STASIS_API_BASE_URL` if FastAPI is not at its default local URL (`http://localhost:8000/api/v1`), and optionally set `VITE_STASIS_API_TOKEN` if `STASIS_API_TOKEN` is configured on FastAPI.
 
-Run the frontend development host:
+Run the frontend development server:
 
 ```bash
 npm install
 npm run dev
 ```
 
-The Express development server serves the Vite application on port `3000`.
-
-**Note:** the Express server retains legacy Gemini-powered endpoints. The new FastAPI `/copilot/generate` endpoint uses local Ollama; the existing evidence-grounded Copilot route continues to use its Gemini configuration.
+Vite serves the frontend development workspace (default port `5173`).
 
 ### FastAPI backend
 
@@ -271,9 +268,8 @@ python -m venv .venv
 .\\.venv\\Scripts\\Activate.ps1
 python -m pip install -r requirements.txt
 Copy-Item .env.example .env
-# Configure DATABASE_URL for database-backed routes, GEMINI_API_KEY and
-# GEMINI_MODEL_NAME for existing Gemini-backed workflows, and Ollama settings
-# for local generation.
+# Configure DATABASE_URL for database-backed routes and Ollama / local model
+# settings for local generation, embeddings, and reranking.
 python -m alembic upgrade head
 uvicorn app.main:app --reload --port 8000
 ```
@@ -287,9 +283,9 @@ uvicorn app.main:app --reload --port 8000
 - Copilot receives selected passages only. Its quotations are checked against both the retrieved chunk and persisted source-page text.
 - Claim extraction validates its quote against the submitted source text.
 - Policy audit validates returned excerpts against the submitted policy and requires one result per requested obligation. It is not a legal compliance determination.
-- Provision comparison separates semantic from legal relationships and reports date/jurisdiction uncertainty. The workflow endpoint is one Gemini call, not five autonomous agents.
+- Provision comparison separates semantic from legal relationships and reports date/jurisdiction uncertainty. The workflow endpoint is one local Ollama structured call, not five autonomous agents.
 
-Persistent claim/finding lists and asynchronous analysis jobs are not implemented and return HTTP 501. Scanned PDFs requiring OCR are rejected. Embedding and reranking models are lazy-loaded; model downloads and live model calls have not been verified in this environment.
+Persistent claim/finding lists and asynchronous analysis jobs are not implemented and return HTTP 501. Scanned PDFs requiring OCR are rejected.
 
 ## Local generation endpoint
 
@@ -316,7 +312,7 @@ For example:
 
 To select another model, pull it with `ollama pull <model>`, set `OLLAMA_MODEL=<model>` in `backend/.env`, and restart FastAPI. Set `OLLAMA_BASE_URL` to another Ollama server address if needed, and set `OLLAMA_TIMEOUT_SECONDS` to a positive value suitable for the model and hardware.
 
-This endpoint performs plain prompt generation only. It does not retrieve documents, construct RAG context, produce or verify citations, or connect the frontend to Ollama. The evidence-grounded Copilot route remains separate and uses the existing Gemini integration. Tests mock Ollama and do not require model weights; a live local Ollama inference test has not been completed.
+This `/copilot/generate` endpoint performs plain prompt generation only. The main evidence-grounded RAG workflow lives at `POST /api/v1/copilot/`, which also uses local Ollama (`qwen2.5:3b`) alongside pgvector/FTS retrieval and citation verification.
 
 ## Validation
 

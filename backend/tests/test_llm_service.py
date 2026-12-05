@@ -3,14 +3,17 @@ import json
 
 import httpx
 import pytest
+from pydantic import BaseModel
 
 from app.core.config import Settings
+from app.core.errors import BackendConfigurationError, ModelOutputError
 from app.services.llm_service import (
     OllamaLLMService,
     OllamaProviderError,
     OllamaResponseError,
     OllamaTimeoutError,
     OllamaUnavailableError,
+    generate_json,
 )
 
 
@@ -120,3 +123,93 @@ def test_generate_rejects_malformed_response(response: httpx.Response) -> None:
 
     with pytest.raises(OllamaResponseError):
         asyncio.run(service.generate("prompt"))
+
+
+class _SampleOutput(BaseModel):
+    answer: str
+    count: int
+
+
+def test_generate_json_sends_schema_and_validates_output() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        assert body["model"] == "qwen2.5:3b"
+        assert body["system"] == "Return strict JSON."
+        assert body["format"] == _SampleOutput.model_json_schema(by_alias=True)
+        return httpx.Response(
+            200,
+            json={"model": "qwen2.5:3b", "response": '{"answer":"ok","count":2}'},
+        )
+
+    service = make_service(handler, OLLAMA_MODEL="qwen2.5:3b")
+    result = generate_json(
+        prompt="Extract values.",
+        system_instruction="Return strict JSON.",
+        response_model=_SampleOutput,
+        service=service,
+    )
+
+    assert result == _SampleOutput(answer="ok", count=2)
+
+
+@pytest.mark.parametrize(
+    "raw_payload",
+    [
+        {"response": "not valid json"},
+        {"response": '{"answer":"missing count"}'},
+        {"unexpected": "missing response"},
+    ],
+)
+def test_generate_json_rejects_invalid_structured_output(raw_payload: dict) -> None:
+    service = make_service(lambda _request: httpx.Response(200, json=raw_payload))
+
+    with pytest.raises(ModelOutputError):
+        generate_json(
+            prompt="Extract values.",
+            system_instruction="Return strict JSON.",
+            response_model=_SampleOutput,
+            service=service,
+        )
+
+
+def test_generate_json_requires_ollama_configuration() -> None:
+    service = make_service(
+        lambda _request: httpx.Response(200, json={"response": "{}"}),
+        OLLAMA_MODEL="",
+    )
+
+    with pytest.raises(BackendConfigurationError, match="OLLAMA_MODEL"):
+        generate_json(
+            prompt="Extract values.",
+            system_instruction="Return strict JSON.",
+            response_model=_SampleOutput,
+            service=service,
+        )
+
+
+def test_generate_json_propagates_timeout_and_unavailable_errors() -> None:
+    timeout_service = make_service(
+        lambda request: (_ for _ in ()).throw(
+            httpx.ReadTimeout("timed out", request=request)
+        )
+    )
+    with pytest.raises(OllamaTimeoutError):
+        generate_json(
+            prompt="p",
+            system_instruction="s",
+            response_model=_SampleOutput,
+            service=timeout_service,
+        )
+
+    unavailable_service = make_service(
+        lambda request: (_ for _ in ()).throw(
+            httpx.ConnectError("refused", request=request)
+        )
+    )
+    with pytest.raises(OllamaUnavailableError):
+        generate_json(
+            prompt="p",
+            system_instruction="s",
+            response_model=_SampleOutput,
+            service=unavailable_service,
+        )

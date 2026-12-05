@@ -63,7 +63,7 @@ certification.
 ### `POST /api/v1/agent-workflow/`
 
 Request: research objective and optional assumed date. The backend retrieves
-evidence and performs one structured Gemini call. Response includes five
+evidence and performs one structured local Ollama call. Response includes five
 summary sections for compatibility with the UI, but `executionMode` is always
 `single_model_call`; verification flags remain false because no independent
 verification stage runs.

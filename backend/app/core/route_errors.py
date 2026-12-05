@@ -10,6 +10,11 @@ from app.core.errors import (
     ModelOutputError,
     ModelProviderError,
 )
+from app.services.llm_service import (
+    OllamaError,
+    OllamaTimeoutError,
+    OllamaUnavailableError,
+)
 
 logger = logging.getLogger(__name__)
 Output = TypeVar("Output")
@@ -23,6 +28,21 @@ async def execute_model_service(
     except BackendConfigurationError as exc:
         logger.warning("Model operation unavailable: %s", exc)
         raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except OllamaTimeoutError as exc:
+        logger.warning("Local model inference timed out: %s", exc)
+        raise HTTPException(
+            status_code=504, detail="Local model inference timed out."
+        ) from exc
+    except OllamaUnavailableError as exc:
+        logger.warning("Local model service unavailable: %s", exc)
+        raise HTTPException(
+            status_code=503, detail="Local model service is unavailable."
+        ) from exc
+    except OllamaError as exc:
+        logger.exception("Local model inference failed.")
+        raise HTTPException(
+            status_code=502, detail="Local model inference failed."
+        ) from exc
     except ModelProviderError as exc:
         logger.exception("Model provider operation failed.")
         raise HTTPException(

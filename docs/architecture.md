@@ -11,7 +11,7 @@ Browser
        ▼
   FastAPI /api/v1
        ├── Pydantic request/response validation
-       ├── services: Gemini, ingestion, retrieval, claim extraction,
+       ├── services: Ollama LLM, ingestion, retrieval, claim extraction,
        │             policy audit, workflow, legal comparison
        ├── SQLAlchemy session and PostgreSQL
        │       ├── pgvector embeddings
@@ -20,12 +20,9 @@ Browser
        └── local PDF storage during development
 ```
 
-The root `npm run dev` command still launches Express (`server.ts`) on port
-3000. Express mounts Vite's development middleware and retains the former four
-Gemini API routes for rollback compatibility. The migrated UI uses the
-FastAPI base URL and does not call those Express routes. The Express handlers
-must remain until a real FastAPI-backed frontend workflow is verified; they
-are transitional duplicate API code, not the intended backend.
+The root `npm run dev` command launches Vite directly (`vite`), serving the
+React/TypeScript frontend against the FastAPI `/api/v1` backend. The former
+transitional Express host (`server.ts`) has been retired.
 
 ## Backend modules
 
@@ -35,7 +32,7 @@ are transitional duplicate API code, not the intended backend.
   logging, prompts, and API error boundaries.
 - `backend/app/db/models/`: SQLAlchemy document/page/chunk persistence models.
 - `backend/app/schemas/`: Pydantic request and response contracts.
-- `backend/app/services/`: Gemini calls, source verification, PDF ingestion,
+- `backend/app/services/`: Ollama structured generation, source verification, PDF ingestion,
   embedding, retrieval, capability operations, and legal reasoning.
 - `backend/alembic/`: explicit PostgreSQL/pgvector schema migration.
 - `backend/tests/`: mocked API/service tests and PDF/retrieval/date tests.
@@ -69,24 +66,24 @@ Claim and finding persistence/list routes also return HTTP 501.
    numeric and negation guards). Responses failing verification fail closed with
    HTTP 502. Claim extraction and policy-audit excerpts remain checked against
    their caller-supplied texts.
-4. **Legal comparison (legacy Gemini path):** Gemini returns distinct semantic and
+4. **Legal comparison:** Local Ollama returns distinct semantic and
    legal relationship classifications. Python resolves supplied publication,
    commencement, effective-period, jurisdiction and as-of-date metadata.
    Effective periods use a half-open interval: `effective_from` is included
    and `effective_until` is excluded. Missing context yields uncertainty
    instead of a definite finding.
-5. **Agent workflow (legacy Gemini path):** one Gemini call receives retrieved
+5. **Agent workflow:** One local Ollama call receives retrieved
    evidence and returns a five-stage-shaped summary. It is explicitly reported as
    `single_model_call`; no autonomous agents, tool execution, independent
    verification stage, or human approval gate is implemented.
 
 ## Configuration and dependencies
 
-`backend/.env.example` documents PostgreSQL, Gemini, model names, vector
-dimension, retrieval limits, upload limits, storage path and CORS origins.
-`backend/app/core/config.py` has no hardcoded database URL, API key, or model
-name. The root `.env.example` configures the Vite API URL and transitional
-Express fallback.
+`backend/.env.example` documents PostgreSQL, local Ollama, model names, vector
+dimension, retrieval limits, upload limits, storage path, optional API token, and
+CORS origins. `backend/app/core/config.py` has no hardcoded database URL or
+cloud API keys. The root `.env.example` configures `VITE_STASIS_API_BASE_URL`
+and optional `VITE_STASIS_API_TOKEN`.
 
 The current migration fixes vector width at 384, matching the example
 Sentence Transformer. A different embedding dimension requires a coordinated
@@ -110,10 +107,11 @@ stored in PostgreSQL.
   request-scoped on `/documents/upload` and `/copilot/`, defaulting to `legal`.
   Pre-Phase-C documents retain their originally extracted `section_reference`
   values until re-ingested.
-- **Legacy Gemini workflows:** `POST /api/v1/claims/extract`,
+- **Domain applicability across capability routes:** `POST /api/v1/claims/extract`,
   `POST /api/v1/policy-audit/`, `POST /api/v1/findings/compare`, and
-  `POST /api/v1/agent-workflow/` still use the legal-only Gemini path rather than
-  `DomainProfile` or `OllamaLLMService`.
+  `POST /api/v1/agent-workflow/` now run on local Ollama (`qwen2.5:3b`) via
+  `generate_json` in `llm_service.py`, while their prompts/schemas remain
+  legal-focused rather than driven by `DomainProfile`.
 - **Unimplemented persistence endpoints (`HTTP 501`):** `GET /api/v1/claims/`,
   `GET /api/v1/findings/`, `POST /api/v1/analysis/jobs`, and
   `GET /api/v1/analysis/jobs/{job_id}` remain explicit 501 stubs (no background
@@ -126,6 +124,13 @@ stored in PostgreSQL.
   amortize startup load. Under strict fail-closed citation verification, the 3B
   local model can still intermittently trigger `HTTP 502` on dense tables or
   multi-passage index shifts rather than emitting unverified quotes.
+- **3B model reasoning boundaries across secondary capabilities:** with `qwen2.5:3b`,
+  claim extraction captures deadlines (`timeConstraint`) and verbatim quotes, though
+  complex sentences can still fold conditions/exceptions or misplace passive subjects;
+  multi-obligation policy auditing handles clear deadline conflicts well, yet can still
+  miss subtle coverage-threshold directions (e.g., higher vs. lower applicability cutoffs),
+  collide across unrelated clauses sharing identical durations, or trigger fail-closed
+  `HTTP 502` when the model paraphrases a `policyExcerpt`.
 - **Storage & ingestion boundaries:** text-based PDFs only (no OCR), local
   filesystem PDF storage (no object store), and no document deletion endpoint.
 - `data/sample_corpus.json` and preloaded UI state remain illustrative
