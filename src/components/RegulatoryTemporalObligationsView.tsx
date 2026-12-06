@@ -4,14 +4,7 @@ import {
   StatutoryObligation,
   TemporalSnapshot,
 } from '../types/stasis';
-import {
-  ViewPreviewState,
-  WorkspaceStateToolbar,
-  WorkspaceSkeleton,
-  WorkspaceEmptyState,
-  WorkspaceErrorState,
-  getDocumentVersionById,
-} from './shared/WorkspaceStates';
+import { getDocumentVersionById } from './shared/WorkspaceStates';
 import { WarningCircle } from '@phosphor-icons/react';
 import { stasisApi } from '../lib/api';
 
@@ -40,7 +33,6 @@ export const RegulatoryTemporalObligationsView: React.FC<
   temporalSnapshots,
   onUpdateObligationsWithAudit,
 }) => {
-  const [viewState, setViewState] = useState<ViewPreviewState>('ready');
   const [activeSubTab, setActiveSubTab] = useState<
     'temporal' | 'changes' | 'obligations'
   >('temporal');
@@ -155,37 +147,16 @@ export const RegulatoryTemporalObligationsView: React.FC<
         </div>
       </div>
 
-      <WorkspaceStateToolbar
-        viewState={viewState}
-        onChangeState={setViewState}
-      />
+      <div className="p-4 rounded-2xl bg-[var(--surface-card)] border border-[var(--border-card)] caption-2 text-[var(--text-secondary)]">
+        <strong className="font-mono text-[var(--text-primary)]">
+          MODULE STATUS:
+        </strong>{' '}
+        The <em>05. Obligation &amp; policy audit</em> tab executes live against{' '}
+        <code className="font-mono">POST /api/v1/policy-audit/</code>. The{' '}
+        <em>06. Temporal legal reasoning</em> and <em>03. Regulatory change intelligence</em> tabs display illustrative static corpus timelines.
+      </div>
 
-      {viewState === 'loading' && <WorkspaceSkeleton variant="table-split" />}
-
-      {viewState === 'empty' && (
-        <WorkspaceEmptyState
-          title="No temporal snapshots or regulatory notifications selected"
-          description="Select an effective date and statutory provision to reconstruct the operative version in force on that date."
-          actionLabel="Restore temporal timeline"
-          onAction={() => {
-            setPointInTimeDate('2025-07-01');
-            setViewState('ready');
-          }}
-        />
-      )}
-
-      {viewState === 'error' && (
-        <WorkspaceErrorState
-          title="Temporal commencement range could not be resolved"
-          explanation="A commencement notification referenced by the selected amendment is missing its effective date boundary in the local index."
-          nextStep="Restore the verified timeline or inspect Notification S.O. 2891(E) in Document intelligence."
-          onRetry={() => setViewState('ready')}
-        />
-      )}
-
-      {viewState === 'ready' && (
-        <>
-          {/* TAB 1: 06. TEMPORAL LEGAL REASONING */}
+      {/* TAB 1: 06. TEMPORAL LEGAL REASONING */}
           {activeSubTab === 'temporal' && (
             <div className="space-y-6">
               <div className="p-6 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-3xl space-y-4">
@@ -582,8 +553,6 @@ export const RegulatoryTemporalObligationsView: React.FC<
               </form>
             </div>
           )}
-        </>
-      )}
     </div>
   );
 };

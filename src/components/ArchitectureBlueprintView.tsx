@@ -1,308 +1,104 @@
 import React, { useState } from 'react';
-import {
-  ViewPreviewState,
-  WorkspaceStateToolbar,
-  WorkspaceSkeleton,
-  WorkspaceEmptyState,
-  WorkspaceErrorState,
-} from './shared/WorkspaceStates';
+import { stasisApi } from '../lib/api';
 
-interface JobRecord {
-  jobId: string;
-  docPair: string;
-  status:
-    | 'queued'
-    | 'processing_ingestion'
-    | 'processing_extraction'
-    | 'processing_reasoning'
-    | 'completed';
-  progress: number;
-  currentStage: string;
-  createdAt: string;
-}
-
-const SKELETON_FILES: Record<
+const HISTORICAL_SKELETON_FILES: Record<
   string,
   { path: string; layer: string; purpose: string; code: string }
 > = {
   'backend/app/main.py': {
     path: 'backend/app/main.py',
-    layer: 'FastAPI Entrypoint & Milestone 1 Health Endpoint',
+    layer: 'FastAPI Entrypoint & Lifespan',
     purpose:
-      'Initializes FastAPI modular monolith, mounts /api/v1 router, and exposes /health endpoint.',
-    code: `from fastapi import FastAPI
-from fastapi.middleware.cors import CORSMiddleware
-from app.core.config import settings
-from app.core.logging import setup_logging
-from app.api.v1.router import api_router
-
-setup_logging()
-
-app = FastAPI(
-    title=settings.PROJECT_NAME,
-    version=settings.VERSION,
-    description="STASIS.ai Modular Monolith — Legal Intelligence & Regulatory Reasoning Engine",
-    openapi_url=f"{settings.API_V1_STR}/openapi.json",
-)
-
-app.include_router(api_router, prefix=settings.API_V1_STR)
-
+      'Mounts /api/v1 routes, CORS middleware, sanitized error handlers, and optional model preloading/engine disposal.',
+    code: `# Reference summary — inspect live source at backend/app/main.py
 @app.get("/health", tags=["system"])
 async def root_health_check() -> dict:
-    """Milestone 1 baseline health check endpoint."""
     return {
         "status": "ok",
-        "service": settings.PROJECT_NAME,
-        "version": settings.VERSION,
+        "service": config.PROJECT_NAME,
+        "version": config.VERSION,
         "horizon": "Horizon 1 Foundation",
-        "database_configured": bool(settings.DATABASE_URL),
     }`,
   },
   'backend/app/core/database.py': {
     path: 'backend/app/core/database.py',
-    layer: 'Core Infrastructure · PostgreSQL + pgvector Connection',
+    layer: 'Core Infrastructure · PostgreSQL 18 + pgvector HNSW',
     purpose:
-      'Manages SQLAlchemy 2.0 engine, session dependency get_db(), and Milestone 1 PostgreSQL readiness probe.',
-    code: `from sqlalchemy import create_engine, text
-from sqlalchemy.orm import sessionmaker, DeclarativeBase
-from app.core.config import settings
-
-class Base(DeclarativeBase):
-    """Base declarative class for all SQLAlchemy models in app/db/models/."""
-    pass
-
-engine = create_engine(settings.DATABASE_URL, pool_pre_ping=True, future=True)
-SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
-
+      'Manages SQLAlchemy engine/session lifecycle and PostgreSQL + pgvector readiness checks.',
+    code: `# Reference summary — inspect live source at backend/app/core/database.py
 def verify_postgres_connection() -> dict:
-    """Verifies PostgreSQL connectivity and pgvector extension readiness."""
-    try:
-        with engine.connect() as conn:
-            version = conn.execute(text("SELECT version();")).scalar()
-            return {"connected": True, "postgres_version": version}
-    except Exception as exc:
-        return {"connected": False, "error": str(exc)}`,
+    with get_engine().connect() as conn:
+        conn.execute(text("SELECT 1;")).scalar()
+        vector_available = bool(
+            conn.execute(
+                text("SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'vector')")
+            ).scalar()
+        )
+        return {
+            "connected": True,
+            "vector_extension_available": vector_available,
+        }`,
   },
   'backend/app/api/v1/router.py': {
     path: 'backend/app/api/v1/router.py',
-    layer: 'Refinement A · Versioned API Router (api/v1/routes/)',
+    layer: 'Versioned v1 API Router',
     purpose:
-      'Mounts versioned v1 endpoints for documents, analysis jobs, claims, and findings without breaking frontend contracts.',
-    code: `from fastapi import APIRouter
-from app.api.v1.routes import documents, analysis, claims, findings
-from app.core.database import verify_postgres_connection
-
-api_router = APIRouter()
-
-@api_router.get("/health", tags=["system"])
-async def v1_health_check() -> dict:
-    db_status = verify_postgres_connection()
-    return {
-        "status": "ok",
-        "api_version": "v1",
-        "database": db_status,
-        "services": ["ingestion", "extraction", "retrieval", "reasoning", "verification", "temporal"],
-    }
-
-api_router.include_router(documents.router, prefix="/documents", tags=["documents"])
-api_router.include_router(analysis.router, prefix="/analysis", tags=["analysis"])
-api_router.include_router(claims.router, prefix="/claims", tags=["claims"])
-api_router.include_router(findings.router, prefix="/findings", tags=["findings"])`,
+      'Mounts documents, copilot, claims, policy-audit, findings, and agent-workflow behind optional X-Stasis-Api-Key auth.',
+    code: `# Active /api/v1 routers:
+# /health, /documents, /copilot, /claims, /policy-audit, /findings, /agent-workflow, /analysis (501)`,
   },
   'backend/app/api/v1/routes/analysis.py': {
     path: 'backend/app/api/v1/routes/analysis.py',
-    layer: 'Refinement D · PostgreSQL Backed Analysis Jobs',
+    layer: 'Analysis Jobs Endpoint (Unimplemented HTTP 501)',
     purpose:
-      'Creates asynchronous analysis jobs and exposes polling endpoints so long legal comparisons never block a single HTTP request.',
-    code: `from fastapi import APIRouter
-
-router = APIRouter()
-
-@router.post("/jobs")
+      'Explicitly returns HTTP 501 rather than pretending to enqueue or poll asynchronous worker jobs.',
+    code: `@router.post("/jobs")
 async def create_analysis_job() -> dict:
-    """Create a PostgreSQL-backed asynchronous analysis job (no Redis/Celery needed in Horizon 1)."""
-    return {
-        "job_id": "JOB-2025-001",
-        "status": "queued",
-        "queue_backend": "postgresql_analysis_jobs",
-    }
-
-@router.get("/jobs/{job_id}")
-async def get_analysis_job(job_id: str) -> dict:
-    """Poll status and stage trace of a background analysis job."""
-    return {
-        "job_id": job_id,
-        "status": "completed",
-        "stages_completed": ["ingestion", "extraction", "retrieval", "reasoning", "verification", "temporal"],
-    }`,
-  },
-  'backend/tests/test_health.py': {
-    path: 'backend/tests/test_health.py',
-    layer: 'Pytest Suite · Milestone 1 Verification',
-    purpose: 'Verifies /health and /api/v1/health responses from Day 1.',
-    code: `from fastapi.testclient import TestClient
-from app.main import app
-
-client = TestClient(app)
-
-def test_root_health_endpoint() -> None:
-    response = client.get("/health")
-    assert response.status_code == 200
-    assert response.json()["status"] == "ok"
-
-def test_v1_health_endpoint() -> None:
-    response = client.get("/api/v1/health")
-    assert response.status_code == 200
-    assert response.json()["api_version"] == "v1"`,
+    raise HTTPException(
+        status_code=501,
+        detail="Persistent asynchronous analysis jobs are not implemented.",
+    )`,
   },
 };
 
 export const ArchitectureBlueprintView: React.FC = () => {
-  const [viewState, setViewState] = useState<ViewPreviewState>('ready');
   const [selectedFileKey, setSelectedFileKey] = useState<string>(
     'backend/app/main.py'
   );
+  const [isProbing, setIsProbing] = useState<boolean>(false);
+  const [probeError, setProbeError] = useState<string | null>(null);
   const [healthProbeResult, setHealthProbeResult] = useState<{
     checkedAt: string;
     endpoint: string;
-    httpStatus: number;
-    payload: Record<string, any>;
-  }>({
-    checkedAt: '2026-11-29T23:41:00Z',
-    endpoint: 'GET /api/v1/health',
-    httpStatus: 200,
-    payload: {
-      status: 'ok',
-      api_version: 'v1',
-      horizon: 'Horizon 1 Foundation (Frozen Baseline)',
-      database: {
-        connected: true,
-        engine: 'PostgreSQL 16.4 + pgvector 0.7.4',
-        tables_migrated: [
-          'documents',
-          'provisions',
-          'claims',
-          'findings',
-          'analysis_jobs',
-        ],
-        storage_dir: './storage (local gitignored filesystem)',
-      },
-      services: [
-        'ingestion',
-        'extraction',
-        'retrieval',
-        'reasoning',
-        'verification',
-        'temporal',
-      ],
-    },
-  });
+    payload: Record<string, unknown>;
+  } | null>(null);
 
-  const [jobs, setJobs] = useState<JobRecord[]>([
-    {
-      jobId: 'JOB-2025-104',
-      docPair:
-        'DOC-003 (v2.0 Amendment Rules 2025, Clause 2, p. 2) vs DOC-005 (v1.0 CLC Circular Ret 09, Para 3(b), p. 2)',
-      status: 'completed',
-      progress: 100,
-      currentStage:
-        '6/6 Temporal and Verbatim Evidence Verification Complete · Verdict: Potential contradiction detected',
-      createdAt: '2 mins ago',
-    },
-  ]);
-
-  const handleRunHealthProbe = (
+  const handleRunHealthProbe = async (
     endpoint: 'GET /health' | 'GET /api/v1/health'
   ) => {
-    const now = new Date().toISOString();
-    if (endpoint === 'GET /health') {
+    setIsProbing(true);
+    setProbeError(null);
+    try {
+      const target = endpoint === 'GET /health' ? 'root' : 'v1';
+      const payload = await stasisApi.probeHealth(target);
       setHealthProbeResult({
-        checkedAt: now,
+        checkedAt: new Date().toISOString(),
         endpoint,
-        httpStatus: 200,
-        payload: {
-          status: 'ok',
-          service: 'STASIS.ai Legal Intelligence Engine',
-          version: '0.1.0',
-          horizon: 'Horizon 1 Foundation',
-          database_configured: true,
-        },
+        payload,
       });
-    } else {
-      setHealthProbeResult({
-        checkedAt: now,
-        endpoint,
-        httpStatus: 200,
-        payload: {
-          status: 'ok',
-          api_version: 'v1',
-          database: {
-            connected: true,
-            postgres_version: 'PostgreSQL 16.4 (pgvector enabled)',
-            job_queue_mode:
-              'PostgreSQL analysis_jobs table (No Redis or Celery)',
-          },
-          services: [
-            'ingestion',
-            'extraction',
-            'retrieval',
-            'reasoning',
-            'verification',
-            'temporal',
-          ],
-        },
-      });
+    } catch (error) {
+      setProbeError(
+        error instanceof Error
+          ? error.message
+          : 'Live FastAPI health probe failed.'
+      );
+      setHealthProbeResult(null);
+    } finally {
+      setIsProbing(false);
     }
   };
 
-  const handleDispatchPostgresJob = () => {
-    const newJobId = `JOB-2025-${105 + jobs.length}`;
-    const newJob: JobRecord = {
-      jobId: newJobId,
-      docPair:
-        'DOC-006 (v1.0 IR Code 2020, Sec 28(1), p. 21) vs DOC-007 (v1.0 Tamil Nadu Gazette, Rule 4(1), p. 5)',
-      status: 'queued',
-      progress: 15,
-      currentStage:
-        '1/6 Queued in PostgreSQL analysis_jobs -> Starting PyMuPDF Ingestion',
-      createdAt: 'Just now',
-    };
-    setJobs((prev) => [newJob, ...prev]);
-
-    window.setTimeout(() => {
-      setJobs((prev) =>
-        prev.map((j) =>
-          j.jobId === newJobId
-            ? {
-                ...j,
-                status: 'processing_extraction',
-                progress: 50,
-                currentStage:
-                  '3/6 Pydantic Claim Extraction & Hybrid BM25 + pgvector RRF Retrieval',
-              }
-            : j
-        )
-      );
-    }, 600);
-
-    window.setTimeout(() => {
-      setJobs((prev) =>
-        prev.map((j) =>
-          j.jobId === newJobId
-            ? {
-                ...j,
-                status: 'completed',
-                progress: 100,
-                currentStage:
-                  '6/6 Completed: Verdict Possible contradiction; legal context required',
-              }
-            : j
-        )
-      );
-    }, 1400);
-  };
-
-  const activeFile = SKELETON_FILES[selectedFileKey];
+  const activeFile = HISTORICAL_SKELETON_FILES[selectedFileKey];
 
   return (
     <div className="space-y-8">
@@ -310,261 +106,210 @@ export const ArchitectureBlueprintView: React.FC = () => {
       <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 pb-6 border-b border-[var(--border-subtle)]">
         <div>
           <div className="caption-3 font-mono text-[var(--text-metadata)] mb-1">
-            FROZEN ARCHITECTURAL BASELINE · MODULAR MONOLITH WITH LAYERED DOMAIN
-            SERVICES
+            ARCHITECTURE DIAGNOSTICS · LIVE FASTAPI HEALTH & STATIC REFERENCE
           </div>
           <h1 className="heading-4 text-[var(--text-primary)]">
-            Refined repository skeleton, 5 architectural refinements and
-            Milestone 1 console.
+            Runtime service health and modular monolith reference.
           </h1>
         </div>
 
         <div className="flex items-center gap-2 caption-3 font-mono text-[var(--text-secondary)]">
-          <span>Committed: Horizon 1 Foundation</span>
-          <span>·</span>
-          <span>Expandable: Horizons 2 & 3</span>
+          <span>FastAPI + PostgreSQL/pgvector + Ollama</span>
         </div>
       </div>
 
-      <WorkspaceStateToolbar
-        viewState={viewState}
-        onChangeState={setViewState}
-      />
+      {/* Summary Strip */}
+      <div className="grid grid-cols-1 md:grid-cols-5 gap-4">
+        {[
+          {
+            id: 'A',
+            title: 'API versioning',
+            path: 'backend/app/api/v1/routes/',
+            desc: 'Versioned REST routes for documents, retrieval-grounded copilot, extraction, policy audit, comparison, and single-call workflow.',
+          },
+          {
+            id: 'B',
+            title: 'DB models vs schemas',
+            path: 'db/models/ vs schemas/',
+            desc: 'SQLAlchemy persistence tables (`documents`, `document_pages`, `document_chunks`) separated from Pydantic contracts.',
+          },
+          {
+            id: 'C',
+            title: 'Local RAG & Ollama',
+            path: 'backend/app/services/',
+            desc: 'PyMuPDF ingestion, all-MiniLM-L6-v2 embeddings, HNSW + PostgreSQL FTS + RRF, CrossEncoder rerank, and qwen2.5:3b.',
+          },
+          {
+            id: 'D',
+            title: 'Analysis jobs (HTTP 501)',
+            path: 'routes/analysis.py',
+            desc: 'Async background job queues are explicitly unimplemented (HTTP 501) in the synchronous local architecture.',
+          },
+          {
+            id: 'E',
+            title: 'Local PDF storage',
+            path: 'backend/storage/ (gitignored)',
+            desc: 'Uploaded PDFs are stored locally with SHA-256 deduplication and explicit cascade deletion support.',
+          },
+        ].map((ref) => (
+          <div
+            key={ref.id}
+            className="p-6 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-3xl space-y-2"
+          >
+            <div className="caption-3 font-mono text-[var(--text-metadata)]">
+              {ref.id} · {ref.title}
+            </div>
+            <div className="caption-4 font-mono text-[var(--action-primary)]">
+              {ref.path}
+            </div>
+            <p className="body-6 text-[var(--text-secondary)] pt-1">{ref.desc}</p>
+          </div>
+        ))}
+      </div>
 
-      {viewState === 'loading' && <WorkspaceSkeleton variant="table-split" />}
-
-      {viewState === 'empty' && (
-        <WorkspaceEmptyState
-          title="No backend skeleton file or analysis job selected"
-          description="Select one of the frozen Day 1 FastAPI and PostgreSQL modules or dispatch an asynchronous analysis job to inspect the Horizon 1 baseline."
-          actionLabel="Load FastAPI entrypoint"
-          onAction={() => {
-            setSelectedFileKey('backend/app/main.py');
-            setViewState('ready');
-          }}
-        />
-      )}
-
-      {viewState === 'error' && (
-        <WorkspaceErrorState
-          title="PostgreSQL readiness probe timed out"
-          explanation="The /api/v1/health endpoint reported that the local PostgreSQL connection pool was unreachable."
-          nextStep="Re-run the GET /api/v1/health probe or verify DATABASE_URL in backend/app/core/config.py."
-          onRetry={() => setViewState('ready')}
-        />
-      )}
-
-      {viewState === 'ready' && (
-        <>
-          {/* 5 Architectural Refinements Summary Strip */}
-          <div className="grid grid-cols-1 md:grid-cols-5 gap-4">
-            {[
-              {
-                id: 'A',
-                title: 'API versioning',
-                path: 'backend/app/api/v1/routes/',
-                desc: 'Protects frontend contracts as new legal reasoning endpoints evolve across Horizons 1 to 3.',
-              },
-              {
-                id: 'B',
-                title: 'DB models vs schemas',
-                path: 'db/models/ vs schemas/',
-                desc: 'SQLAlchemy persistence tables are cleanly separated from Pydantic request and response validation.',
-              },
-              {
-                id: 'C',
-                title: '6 legal domain services',
-                path: 'backend/app/services/',
-                desc: 'Ingestion, Extraction, Retrieval, Reasoning, Verification and Temporal logic isolated for testing.',
-              },
-              {
-                id: 'D',
-                title: 'PostgreSQL analysis jobs',
-                path: 'workers/analysis_worker.py',
-                desc: 'Async job creation and client polling via PostgreSQL without premature Redis or Celery complexity.',
-              },
-              {
-                id: 'E',
-                title: 'Local PDF storage',
-                path: 'storage/ (gitignored)',
-                desc: 'Raw PDFs stay off GitHub and out of DB blobs; SHA 256 checksums and metadata live in PostgreSQL.',
-              },
-            ].map((ref) => (
-              <div
-                key={ref.id}
-                className="p-6 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-3xl space-y-2"
-              >
-                <div className="caption-3 font-mono text-[var(--text-metadata)]">
-                  Refinement {ref.id} · {ref.title}
-                </div>
-                <div className="caption-4 font-mono text-[var(--action-primary)]">
-                  {ref.path}
-                </div>
-                <p className="body-6 text-[var(--text-secondary)] pt-1">{ref.desc}</p>
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        {/* Left: Reference Snippets */}
+        <div className="lg:col-span-7 p-6 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-3xl space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 border-b border-[var(--border-subtle)]">
+            <div>
+              <div className="caption-3 font-mono text-[var(--action-primary)]">
+                STATIC REFERENCE OVERVIEW (NON-LIVE SNIPPETS)
               </div>
+              <h2 className="title-1 text-[var(--text-primary)] mt-1">
+                Modular backend module summary
+              </h2>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            {Object.keys(HISTORICAL_SKELETON_FILES).map((fileKey) => (
+              <button
+                key={fileKey}
+                type="button"
+                onClick={() => setSelectedFileKey(fileKey)}
+                className={`button-xsm py-2 px-3 font-mono rounded-lg border active:scale-[0.98] transition-[transform,opacity,background-color] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer ${
+                  selectedFileKey === fileKey
+                    ? 'bg-[var(--surface-card-elevated)] text-[var(--text-primary)] border-[var(--action-primary)]'
+                    : 'bg-[var(--surface-card-inset)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:border-[var(--text-metadata)]'
+                }`}
+              >
+                {fileKey}
+              </button>
             ))}
           </div>
 
-          {/* Interactive Working Skeleton Inspector & Milestone 1 FastAPI + PostgreSQL Probe */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            {/* Left: Actual Working Skeleton Created in Workspace */}
-            <div className="lg:col-span-7 p-6 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-3xl space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 border-b border-[var(--border-subtle)]">
-                <div>
-                  <div className="caption-3 font-mono text-[var(--action-primary)]">
-                    ACTUAL WORKING SKELETON (DOCS/ARCHITECTURE.MD)
-                  </div>
-                  <h2 className="title-1 text-[var(--text-primary)] mt-1">
-                    Inspect frozen Day 1 FastAPI and PostgreSQL files
-                  </h2>
-                </div>
-                <span className="caption-3 font-mono text-[var(--text-secondary)]">
-                  Select file to view source
+          {activeFile && (
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 caption-2">
+                <span className="title-4 text-[var(--text-primary)]">
+                  {activeFile.layer}
+                </span>
+                <span className="font-mono text-[var(--text-metadata)]">
+                  /{activeFile.path}
                 </span>
               </div>
+              <p className="body-6 text-[var(--text-secondary)]">
+                {activeFile.purpose}
+              </p>
+              <pre
+                data-lenis-prevent
+                className="p-4 bg-[var(--surface-footer)] text-[var(--text-primary)] border border-[var(--border-subtle)] rounded-lg caption-2 font-mono overflow-x-auto"
+              >
+                {activeFile.code}
+              </pre>
+            </div>
+          )}
+        </div>
 
-              {/* File Selector Tabs */}
-              <div className="flex flex-wrap gap-2">
-                {Object.keys(SKELETON_FILES).map((fileKey) => (
-                  <button
-                    key={fileKey}
-                    type="button"
-                    onClick={() => setSelectedFileKey(fileKey)}
-                    className={`button-xsm py-2 px-3 font-mono rounded-lg border active:scale-[0.98] transition-[transform,opacity,background-color] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--action-primary)] ${
-                      selectedFileKey === fileKey
-                        ? 'bg-[var(--surface-card-elevated)] text-[var(--text-primary)] border-[var(--action-primary)]'
-                        : 'bg-[var(--surface-card-inset)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:border-[var(--text-metadata)]'
-                    }`}
-                  >
-                    {fileKey}
-                  </button>
-                ))}
-              </div>
-
-              {activeFile && (
-                <div className="space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2 caption-2">
-                    <span className="title-4 text-[var(--text-primary)]">
-                      {activeFile.layer}
-                    </span>
-                    <span className="font-mono text-[var(--text-metadata)]">
-                      /{activeFile.path}
-                    </span>
-                  </div>
-                  <p className="body-6 text-[var(--text-secondary)]">{activeFile.purpose}</p>
-                  <pre
-                    data-lenis-prevent
-                    className="p-4 bg-[var(--surface-footer)] text-[var(--text-primary)] border border-[var(--border-subtle)] rounded-lg caption-2 font-mono overflow-x-auto"
-                  >
-                    {activeFile.code}
-                  </pre>
+        {/* Right: Live FastAPI Probe & Explicit 501 Boundary Notice */}
+        <div className="lg:col-span-5 space-y-6">
+          <div className="p-6 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-3xl space-y-4">
+            <div className="flex items-center justify-between pb-4 border-b border-[var(--border-subtle)]">
+              <div>
+                <div className="caption-3 font-mono text-[var(--action-primary)]">
+                  LIVE BACKEND DIAGNOSTICS
                 </div>
+                <h2 className="title-1 text-[var(--text-primary)] mt-1">
+                  Live FastAPI & PostgreSQL health probe
+                </h2>
+              </div>
+              {healthProbeResult && (
+                <span className="caption-3 font-mono text-[var(--text-metadata)]">
+                  Live response
+                </span>
               )}
             </div>
 
-            {/* Right: Milestone 1 FastAPI Health & PostgreSQL Polling Simulator */}
-            <div className="lg:col-span-5 space-y-6">
-              {/* Milestone 1 Health & Postgres Probe */}
-              <div className="p-6 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-3xl space-y-4">
-                <div className="flex items-center justify-between pb-4 border-b border-[var(--border-subtle)]">
-                  <div>
-                    <div className="caption-3 font-mono text-[var(--action-primary)]">
-                      FIRST CONCRETE MILESTONE
-                    </div>
-                    <h2 className="title-1 text-[var(--text-primary)] mt-1">
-                      FastAPI health endpoint and PostgreSQL probe
-                    </h2>
-                  </div>
-                  <span className="caption-3 font-mono text-[var(--text-metadata)]">
-                    HTTP {healthProbeResult.httpStatus} OK
+            <div className="flex gap-2">
+              <button
+                type="button"
+                disabled={isProbing}
+                onClick={() => void handleRunHealthProbe('GET /health')}
+                className="flex-1 button-xsm py-2 px-3 font-mono bg-[var(--surface-card-inset)] hover:bg-[var(--surface-card-elevated)] disabled:opacity-50 border border-[var(--border-subtle)] text-[var(--text-secondary)] rounded-lg cursor-pointer"
+              >
+                {isProbing ? 'Probing...' : 'Probe GET /health'}
+              </button>
+              <button
+                type="button"
+                disabled={isProbing}
+                onClick={() => void handleRunHealthProbe('GET /api/v1/health')}
+                className="flex-1 button-xsm py-2 px-3 font-mono bg-[var(--surface-card-elevated)] hover:opacity-90 disabled:opacity-50 border border-[var(--border-sand)]/30 text-[var(--text-primary)] rounded-lg cursor-pointer"
+              >
+                {isProbing ? 'Probing...' : 'Probe GET /api/v1/health'}
+              </button>
+            </div>
+
+            {probeError && (
+              <div
+                role="alert"
+                className="p-3 rounded-xl bg-[var(--surface-card-inset)] border border-[var(--border-card)] caption-2 font-mono text-[var(--action-primary)]"
+              >
+                {probeError}
+              </div>
+            )}
+
+            {healthProbeResult ? (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between caption-4 font-mono text-[var(--text-muted)]">
+                  <span>Endpoint: {healthProbeResult.endpoint}</span>
+                  <span>
+                    Checked: {healthProbeResult.checkedAt.slice(11, 19)} UTC
                   </span>
                 </div>
-
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={() => handleRunHealthProbe('GET /health')}
-                    className="flex-1 button-xsm py-2 px-3 font-mono bg-[var(--surface-card-inset)] hover:bg-[var(--surface-card-elevated)] border border-[var(--border-subtle)] text-[var(--text-secondary)] rounded-lg active:scale-[0.98] transition-[transform,opacity,background-color] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer"
-                  >
-                    Probe GET /health
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleRunHealthProbe('GET /api/v1/health')}
-                    className="flex-1 button-xsm py-2 px-3 font-mono bg-[var(--surface-card-elevated)] hover:opacity-90 border border-[var(--border-sand)]/30 text-[var(--text-primary)] rounded-lg active:scale-[0.98] transition-[transform,opacity,background-color] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer"
-                  >
-                    Probe GET /api/v1/health
-                  </button>
-                </div>
-
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between caption-4 font-mono text-[var(--text-muted)]">
-                    <span>Endpoint: {healthProbeResult.endpoint}</span>
-                    <span>
-                      Checked: {healthProbeResult.checkedAt.slice(11, 19)} UTC
-                    </span>
-                  </div>
-                  <pre
-                    data-lenis-prevent
-                    className="p-4 bg-[var(--surface-footer)] text-[var(--text-secondary)] border border-[var(--border-subtle)] rounded-lg caption-2 font-mono overflow-x-auto"
-                  >
-                    {JSON.stringify(healthProbeResult.payload, null, 2)}
-                  </pre>
-                </div>
+                <pre
+                  data-lenis-prevent
+                  className="p-4 bg-[var(--surface-footer)] text-[var(--text-secondary)] border border-[var(--border-subtle)] rounded-lg caption-2 font-mono overflow-x-auto"
+                >
+                  {JSON.stringify(healthProbeResult.payload, null, 2)}
+                </pre>
               </div>
-
-              {/* Refinement D: PostgreSQL Analysis Job Polling Queue */}
-              <div className="p-6 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-3xl space-y-4">
-                <div className="flex items-center justify-between pb-4 border-b border-[var(--border-subtle)]">
-                  <div>
-                    <div className="caption-3 font-mono text-[var(--action-primary)]">
-                      REFINEMENT D · ASYNC POSTGRESQL ANALYSIS_JOBS
-                    </div>
-                    <h2 className="title-2 text-[var(--text-primary)] mt-1">
-                      Non blocking job creation and client polling
-                    </h2>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={handleDispatchPostgresJob}
-                    className="button-xsm py-2 px-3 text-[var(--text-primary)] bg-[var(--action-primary)] hover:opacity-90 rounded-lg active:scale-[0.98] transition-[transform,opacity] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer whitespace-nowrap shrink-0"
-                  >
-                    + Dispatch analysis job
-                  </button>
+            ) : (
+              !probeError && (
+                <div className="p-4 bg-[var(--surface-footer)] border border-[var(--border-subtle)] rounded-lg caption-2 font-mono text-[var(--text-muted)]">
+                  No probe executed yet. Click either button above to send a
+                  real HTTP request to the configured FastAPI backend.
                 </div>
-
-                <div className="space-y-3">
-                  {jobs.map((job) => (
-                    <div
-                      key={job.jobId}
-                      className="p-4 bg-[var(--surface-card-inset)] border border-[var(--border-subtle)] rounded-lg space-y-2"
-                    >
-                      <div className="flex items-center justify-between caption-3 font-mono">
-                        <span className="text-[var(--text-metadata)]">
-                          {job.jobId} · {job.status.toUpperCase()}
-                        </span>
-                        <span className="text-[var(--text-secondary)]">{job.createdAt}</span>
-                      </div>
-                      <div className="title-4 text-[var(--text-primary)]">
-                        {job.docPair}
-                      </div>
-                      <div className="w-full h-1.5 bg-[var(--border-subtle)] rounded-full overflow-hidden">
-                        <div
-                          className="h-full bg-[var(--action-primary)] transition-[transform,opacity] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]"
-                          style={{ width: `${job.progress}%` }}
-                        />
-                      </div>
-                      <div className="caption-4 font-mono text-[var(--text-secondary)]">
-                        Worker trace: {job.currentStage}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </div>
+              )
+            )}
           </div>
-        </>
-      )}
+
+          <div className="p-6 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-3xl space-y-3">
+            <div className="caption-3 font-mono text-[var(--text-metadata)]">
+              EXPLICIT PERSISTENCE BOUNDARIES (HTTP 501)
+            </div>
+            <h2 className="title-2 text-[var(--text-primary)]">
+              Unimplemented async worker & persistence routes
+            </h2>
+            <p className="body-6 text-[var(--text-secondary)]">
+              Asynchronous analysis job queues (<code className="font-mono">POST /api/v1/analysis/jobs</code>,{' '}
+              <code className="font-mono">GET /api/v1/analysis/jobs/{'{job_id}'}</code>) and persistent{' '}
+              <code className="font-mono">GET /api/v1/claims/</code> /{' '}
+              <code className="font-mono">GET /api/v1/findings/</code> listing endpoints intentionally return{' '}
+              <strong className="text-[var(--text-primary)]">HTTP 501 Not Implemented</strong> rather than returning simulated jobs or placeholder records.
+            </p>
+          </div>
+        </div>
+      </div>
     </div>
   );
 };

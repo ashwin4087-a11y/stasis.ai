@@ -1,5 +1,7 @@
+
 # JavaScript dependencies and generated output
 node_modules/
+
 build/
 dist/
 coverage/
@@ -33,5 +35,5 @@ Thumbs.db
 *.log
 *.swp
 
-# Legacy generated image exports
+# AI Studio exports and duplicate generated assets
 /public/assets/aistudio/

@@ -1,13 +1,6 @@
 import React, { useState } from 'react';
 import { MultilingualGazetteItem, BenchmarkPair } from '../types/stasis';
-import {
-  ViewPreviewState,
-  WorkspaceStateToolbar,
-  WorkspaceSkeleton,
-  WorkspaceEmptyState,
-  WorkspaceErrorState,
-  getDocumentVersionById,
-} from './shared/WorkspaceStates';
+import { getDocumentVersionById } from './shared/WorkspaceStates';
 
 interface MultilingualAndBenchmarkViewProps {
   multilingualItems: MultilingualGazetteItem[];
@@ -17,7 +10,6 @@ interface MultilingualAndBenchmarkViewProps {
 export const MultilingualAndBenchmarkView: React.FC<
   MultilingualAndBenchmarkViewProps
 > = ({ multilingualItems, benchmarkPairs }) => {
-  const [viewState, setViewState] = useState<ViewPreviewState>('ready');
   const [activeSubTab, setActiveSubTab] = useState<
     'multilingual' | 'benchmark'
   >('benchmark');
@@ -35,12 +27,10 @@ export const MultilingualAndBenchmarkView: React.FC<
       <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 pb-6 border-b border-[var(--border-subtle)]">
         <div>
           <div className="caption-3 font-mono text-[var(--text-metadata)] mb-1">
-            CAPABILITY 08 & EVALUATION PROTOCOL · MULTILINGUAL SCANNED GAZETTE
-            OCR & FROZEN BENCHMARK
+            ILLUSTRATIVE STATIC MODULE · EVALUATION DESIGN & PLANNED GAZETTE OCR
           </div>
           <h1 className="heading-4 text-[var(--text-primary)]">
-            Benchmark evaluation methodology and multilingual Indian gazette
-            OCR.
+            Evaluation methodology preview & unsupported scanned gazette OCR boundary.
           </h1>
         </div>
 
@@ -70,34 +60,16 @@ export const MultilingualAndBenchmarkView: React.FC<
         </div>
       </div>
 
-      <WorkspaceStateToolbar
-        viewState={viewState}
-        onChangeState={setViewState}
-      />
+      <div className="p-4 rounded-2xl bg-[var(--surface-card)] border border-[var(--border-card)] caption-2 text-[var(--text-secondary)]">
+        <strong className="font-mono text-[var(--text-primary)]">
+          ILLUSTRATIVE STATIC PREVIEW:
+        </strong>{' '}
+        This view summarizes the planned evaluation protocol (
+        <code className="font-mono">docs/evaluation-methodology.md</code>) and illustrative multilingual samples. No automated benchmark runner,{' '}
+        <code className="font-mono">benchmark_pairs</code>/<code className="font-mono">model_runs</code> tables, or scanned PDF OCR pipeline is implemented in the backend (scanned PDFs are rejected at upload).
+      </div>
 
-      {viewState === 'loading' && <WorkspaceSkeleton variant="table-split" />}
-
-      {viewState === 'empty' && (
-        <WorkspaceEmptyState
-          title="No benchmark pairs or multilingual gazettes loaded"
-          description="Load the Horizon 1 evaluation manifest (data/benchmark/manifest.json) or select a scanned Tamil Nadu Gazette extract to inspect cross language alignment."
-          actionLabel="Load evaluation dataset"
-          onAction={() => setViewState('ready')}
-        />
-      )}
-
-      {viewState === 'error' && (
-        <WorkspaceErrorState
-          title="PaddleOCR layout segmentation or benchmark manifest check failed"
-          explanation="A two column scanned gazette page could not be aligned with its Central counterpart provision."
-          nextStep="Restore the verified Gazette OCR extraction or inspect the benchmark manifest."
-          onRetry={() => setViewState('ready')}
-        />
-      )}
-
-      {viewState === 'ready' && (
-        <>
-          {/* EVALUATION METHODOLOGY & CENTRAL EXPERIMENT (Strictly aligned with docs/evaluation-methodology.md) */}
+      {/* EVALUATION METHODOLOGY & CENTRAL EXPERIMENT (Strictly aligned with docs/evaluation-methodology.md) */}
           {activeSubTab === 'benchmark' && (
             <div className="space-y-6">
               {/* Central Experiment Comparison Matrix */}
@@ -169,13 +141,13 @@ export const MultilingualAndBenchmarkView: React.FC<
                           passages
                         </td>
                         <td className="py-3 px-4 text-right">
-                          {'{{baseline_a_precision}}'}
+                          Pending run
                         </td>
                         <td className="py-3 px-4 text-right">
-                          {'{{baseline_a_recall}}'}
+                          Pending run
                         </td>
                         <td className="py-3 px-4 text-right">
-                          {'{{baseline_a_f1}}'}
+                          Pending run
                         </td>
                         <td className="py-3 px-4 text-right">
                           Unenforced raw prompt
@@ -187,13 +159,13 @@ export const MultilingualAndBenchmarkView: React.FC<
                           LLM classification
                         </td>
                         <td className="py-3 px-4 text-right">
-                          {'{{baseline_b_precision}}'}
+                          Pending run
                         </td>
                         <td className="py-3 px-4 text-right">
-                          {'{{baseline_b_recall}}'}
+                          Pending run
                         </td>
                         <td className="py-3 px-4 text-right">
-                          {'{{baseline_b_f1}}'}
+                          Pending run
                         </td>
                         <td className="py-3 px-4 text-right">
                           Chunk level retrieval
@@ -205,13 +177,13 @@ export const MultilingualAndBenchmarkView: React.FC<
                           extraction + temporal & jurisdictional context
                         </td>
                         <td className="py-3 px-4 text-right">
-                          {'{{stasis_precision}}'}
+                          Pending run
                         </td>
                         <td className="py-3 px-4 text-right">
-                          {'{{stasis_recall}}'}
+                          Pending run
                         </td>
                         <td className="py-3 px-4 text-right">
-                          {'{{stasis_f1}}'}
+                          Pending run
                         </td>
                         <td className="py-3 px-4 text-right text-[var(--text-secondary)]">
                           Page anchored verbatim gate
@@ -431,8 +403,6 @@ export const MultilingualAndBenchmarkView: React.FC<
               )}
             </div>
           )}
-        </>
-      )}
     </div>
   );
 };

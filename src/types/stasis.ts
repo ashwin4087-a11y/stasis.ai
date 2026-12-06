@@ -2,6 +2,7 @@ export interface LegalDocument {
   id: string;
   title: string;
   type: string;
+  domain?: ResearchDomain;
   jurisdiction: string;
   authority: string;
   publicationDate: string | null;

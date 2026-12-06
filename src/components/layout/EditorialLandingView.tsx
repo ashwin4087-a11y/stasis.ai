@@ -475,10 +475,7 @@ export const EditorialLandingView: React.FC<EditorialLandingViewProps> = ({
     }
 
     setEmailError('');
-    setEmailStatus('submitting');
-    window.setTimeout(() => {
-      setEmailStatus('success');
-    }, 350);
+    setEmailStatus('success');
   };
 
   const handleFinalPreviewSubmit = (e: React.FormEvent) => {
@@ -491,10 +488,7 @@ export const EditorialLandingView: React.FC<EditorialLandingViewProps> = ({
     }
 
     setFinalEmailError('');
-    setFinalEmailStatus('submitting');
-    window.setTimeout(() => {
-      setFinalEmailStatus('success');
-    }, 350);
+    setFinalEmailStatus('success');
   };
 
   const handleSignInSubmit = (e: React.FormEvent) => {
@@ -1393,26 +1387,26 @@ export const EditorialLandingView: React.FC<EditorialLandingViewProps> = ({
                 </ul>
               </div>
 
-              {/* Mandatory Exact {{testimonial}} Placeholder Card */}
+              {/* Verification Scope Note */}
               <div className="lg:col-span-5 p-6 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-2xl flex flex-col justify-between space-y-6">
                 <div className="space-y-3">
                   <div className="caption-3 font-mono text-[var(--text-metadata)]">
-                    EXTERNAL REVIEWER PLACEHOLDER
+                    EVIDENCE VERIFICATION STANDARD
                   </div>
-                  <p className="body-2 text-[var(--text-secondary)] font-mono">
-                    {'{{testimonial}}'}
+                  <p className="body-2 text-[var(--text-secondary)]">
+                    Every grounded answer in STASIS.ai ties citations directly to extracted source pages, abstains when retrieved passages do not support a claim, and keeps local documents in your own PostgreSQL database.
                   </p>
                 </div>
                 <div className="pt-4 border-t border-[var(--border-subtle)] flex items-center justify-between gap-3">
                   <span className="caption-4 font-mono text-[var(--text-muted)]">
-                    Reserved for verified legal reviewer feedback
+                    Local-first verification · Ollama + pgvector
                   </span>
                   <button
                     type="button"
                     onClick={() => onEnterWorkspace('multilingual_benchmark')}
                     className="button-xsm py-2 px-3 text-[var(--text-primary)] bg-[var(--surface-card-elevated)] hover:bg-[var(--surface-nav)] border border-[var(--border-sand)]/25 rounded-lg active:scale-[0.98] transition-[transform,opacity] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer"
                   >
-                    Inspect benchmark schema
+                    Inspect evaluation methodology
                   </button>
                 </div>
               </div>
@@ -1633,7 +1627,7 @@ export const EditorialLandingView: React.FC<EditorialLandingViewProps> = ({
                 onClick={() => setPolicyModal('privacy')}
                 className="hover:text-[var(--text-primary)] transition-colors duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer"
               >
-                Privacy policy ({'{{privacy_policy}}'})
+                Privacy notice
               </button>
               <span>·</span>
               <button
@@ -1641,7 +1635,7 @@ export const EditorialLandingView: React.FC<EditorialLandingViewProps> = ({
                 onClick={() => setPolicyModal('terms')}
                 className="hover:text-[var(--text-primary)] transition-colors duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer"
               >
-                Terms of service ({'{{terms_of_service}}'})
+                Research terms
               </button>
               <span>·</span>
               <button
@@ -1684,10 +1678,8 @@ export const EditorialLandingView: React.FC<EditorialLandingViewProps> = ({
                   id="policy-modal-title"
                   className="title-1 text-[var(--text-primary)]"
                 >
-                  {policyModal === 'privacy' &&
-                    'Privacy policy placeholder ({{privacy_policy}})'}
-                  {policyModal === 'terms' &&
-                    'Terms of service placeholder ({{terms_of_service}})'}
+                  {policyModal === 'privacy' && 'Local Workspace Privacy Notice'}
+                  {policyModal === 'terms' && 'Research Preview Usage Terms'}
                   {policyModal === '404' &&
                     '404 · Requested legal instrument or route not found'}
                 </h2>
@@ -1757,15 +1749,15 @@ export const EditorialLandingView: React.FC<EditorialLandingViewProps> = ({
               <div className="p-4 bg-[var(--stasis-forest-surface)] border border-[var(--text-secondary)]/20 rounded-lg space-y-3">
                 <div className="flex items-center gap-2 title-4 text-[var(--text-secondary)]">
                   <CheckCircle size={18} />
-                  <span>Verification link sent</span>
+                  <span>Local workspace access ready</span>
                 </div>
                 <p className="body-6 text-[var(--text-secondary)]">
-                  Check{' '}
+                  STASIS.ai runs locally against your FastAPI and PostgreSQL
+                  instance without remote account emails (
                   <strong className="font-mono text-[var(--text-primary)]">
                     {signInEmail}
-                  </strong>{' '}
-                  for your single use research preview session link, or continue
-                  directly into the interactive corpus workspace.
+                  </strong>
+                  ). Continue directly into the research workspace below.
                 </p>
                 <button
                   type="button"

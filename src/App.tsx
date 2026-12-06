@@ -1,5 +1,6 @@
-import React, { useEffect, useState, useRef } from 'react';
+import React, { Suspense, lazy, useEffect, useState, useRef } from 'react';
 import { stasisApi, toLegalDocument } from './lib/api';
+import { pruneDeletedDocumentFromCollections } from './lib/copilotCitationState';
 import {
   INITIAL_DOCUMENTS,
   INITIAL_CLAIMS,
@@ -22,20 +23,53 @@ import {
 } from './types/stasis';
 import {
   EditorialLandingView,
-  WorkspaceSectionId,
+  type WorkspaceSectionId,
 } from './components/layout/EditorialLandingView';
-import { WorkspaceOverviewView } from './components/WorkspaceOverviewView';
-import { ComparisonViewer } from './components/ComparisonViewer';
-import { DocumentIntelligenceView } from './components/DocumentIntelligenceView';
-import { KnowledgeGraphView } from './components/KnowledgeGraphView';
-import { RegulatoryTemporalObligationsView } from './components/RegulatoryTemporalObligationsView';
-import { CopilotAndAgentsView } from './components/CopilotAndAgentsView';
-import { MultilingualAndBenchmarkView } from './components/MultilingualAndBenchmarkView';
-import { ArchitectureBlueprintView } from './components/ArchitectureBlueprintView';
 import { IntroExperience } from './components/intro/IntroExperience';
+
+const WorkspaceOverviewView = lazy(() =>
+  import('./components/WorkspaceOverviewView').then((m) => ({
+    default: m.WorkspaceOverviewView,
+  }))
+);
+const ComparisonViewer = lazy(() =>
+  import('./components/ComparisonViewer').then((m) => ({
+    default: m.ComparisonViewer,
+  }))
+);
+const DocumentIntelligenceView = lazy(() =>
+  import('./components/DocumentIntelligenceView').then((m) => ({
+    default: m.DocumentIntelligenceView,
+  }))
+);
+const KnowledgeGraphView = lazy(() =>
+  import('./components/KnowledgeGraphView').then((m) => ({
+    default: m.KnowledgeGraphView,
+  }))
+);
+const RegulatoryTemporalObligationsView = lazy(() =>
+  import('./components/RegulatoryTemporalObligationsView').then((m) => ({
+    default: m.RegulatoryTemporalObligationsView,
+  }))
+);
+const CopilotAndAgentsView = lazy(() =>
+  import('./components/CopilotAndAgentsView').then((m) => ({
+    default: m.CopilotAndAgentsView,
+  }))
+);
+const MultilingualAndBenchmarkView = lazy(() =>
+  import('./components/MultilingualAndBenchmarkView').then((m) => ({
+    default: m.MultilingualAndBenchmarkView,
+  }))
+);
+const ArchitectureBlueprintView = lazy(() =>
+  import('./components/ArchitectureBlueprintView').then((m) => ({
+    default: m.ArchitectureBlueprintView,
+  }))
+);
 import { gsap, useGSAP } from './animations/gsap/gsapConfig';
 import { useMotion } from './providers/MotionProvider';
-import { MagneticButton, DecryptedText } from './components/effects/ReactBitsEffects';
+import { MagneticButton } from './components/effects/ReactBitsEffects';
 import { BrandLogo } from './components/shared/BrandLogo';
 import {
   SquaresFour,
@@ -89,6 +123,9 @@ export default function App() {
     useState<LegalDocument[]>(INITIAL_DOCUMENTS);
   const [claims, setClaims] = useState<LegalClaim[]>(INITIAL_CLAIMS);
   const [findings, setFindings] = useState<LegalFinding[]>(INITIAL_FINDINGS);
+  const [selectedFindingId, setSelectedFindingId] = useState<string>(
+    INITIAL_FINDINGS[0]?.id || 'FND-001'
+  );
   const [obligations, setObligations] =
     useState<StatutoryObligation[]>(INITIAL_OBLIGATIONS);
   const [collections, setCollections] =
@@ -96,6 +133,7 @@ export default function App() {
   const [activeCollectionId, setActiveCollectionId] = useState<string | null>(
     null
   );
+  const [backendLoadError, setBackendLoadError] = useState<string | null>(null);
 
   useEffect(() => {
     try {
@@ -113,7 +151,9 @@ export default function App() {
     void (async () => {
       try {
         const response = await stasisApi.listDocuments();
-        if (!active || !Array.isArray(response.items) || response.items.length === 0) {
+        if (!active) return;
+        setBackendLoadError(null);
+        if (!Array.isArray(response.items) || response.items.length === 0) {
           return;
         }
         const persisted = response.items.map(toLegalDocument);
@@ -129,8 +169,13 @@ export default function App() {
           const hydratedIds = new Set(hydrated.map((doc) => doc.id));
           return [...hydrated, ...prev.filter((doc) => !hydratedIds.has(doc.id))];
         });
-      } catch {
-        // Backend offline or unavailable: preserve illustrative workspace documents.
+      } catch (err) {
+        if (!active) return;
+        setBackendLoadError(
+          err instanceof Error
+            ? err.message
+            : 'Could not reach the local FastAPI backend.'
+        );
       }
     })();
     return () => {
@@ -202,6 +247,36 @@ export default function App() {
         mergedDoc,
         ...prev.filter((document) => document.id !== newDoc.id),
       ];
+    });
+  };
+
+  const handleAddFinding = (newFinding: LegalFinding) => {
+    setFindings((prev) => [
+      newFinding,
+      ...prev.filter((item) => item.id !== newFinding.id),
+    ]);
+    setSelectedFindingId(newFinding.id);
+  };
+
+  const handleDeleteDocument = async (documentId: string) => {
+    await stasisApi.deleteDocument(documentId);
+    setDocuments((prev) => prev.filter((document) => document.id !== documentId));
+    setCollections((prev) =>
+      pruneDeletedDocumentFromCollections(prev, documentId)
+    );
+    setFindings((prev) => {
+      const remaining = prev.filter(
+        (item) =>
+          item.documentA.docId !== documentId &&
+          item.documentB.docId !== documentId
+      );
+      if (
+        remaining.length > 0 &&
+        !remaining.some((item) => item.id === selectedFindingId)
+      ) {
+        setSelectedFindingId(remaining[0].id);
+      }
+      return remaining;
     });
   };
 
@@ -380,7 +455,7 @@ export default function App() {
   return (
     <div
       className={`bg-[var(--surface-page)] text-[var(--text-primary)] flex overflow-x-hidden ${
-        isCopilotViewport ? 'h-screen overflow-hidden' : 'min-h-screen'
+        isCopilotViewport ? 'h-[100dvh] overflow-hidden' : 'min-h-screen'
       }`}
     >
       {/* Skip to content link (B10 requirement) */}
@@ -611,84 +686,133 @@ export default function App() {
               : 'flex-1 max-w-[1320px] w-full mx-auto px-4 sm:px-6 py-8'
           }
         >
-          {activeSection === 'overview' && (
-            <WorkspaceOverviewView
-              documents={documents}
-              collections={collections}
-              claims={claims}
-              findings={findings}
-              obligations={obligations}
-              regulatoryChanges={INITIAL_REGULATORY_CHANGES}
-              onNavigate={handleSelectWorkspaceSection}
-            />
+          {backendLoadError && !isCopilotViewport && (
+            <div
+              role="status"
+              className="mb-6 p-3.5 rounded-xl bg-[var(--surface-card)] border border-[var(--border-card)] flex flex-wrap items-center justify-between gap-3 caption-2 text-[var(--text-secondary)]"
+            >
+              <span>
+                <strong className="text-[var(--text-primary)]">
+                  Backend connection unavailable:
+                </strong>{' '}
+                {backendLoadError} Showing illustrative static corpus items until FastAPI is reachable.
+              </span>
+              <button
+                type="button"
+                onClick={() => setBackendLoadError(null)}
+                className="button-xsm py-1 px-2.5 rounded-md bg-[var(--surface-card-inset)] border border-[var(--border-subtle)] text-[var(--text-primary)] cursor-pointer"
+              >
+                Dismiss
+              </button>
+            </div>
           )}
 
-          {activeSection === 'documents' && (
-            <DocumentIntelligenceView
-              documents={documents}
-              claims={claims}
-              collections={collections}
-              activeCollectionId={activeCollectionId}
-              onAddClaim={handleAddClaim}
-              onAddDocument={handleAddDocument}
-              onCreateCollection={handleCreateCollection}
-              onToggleCollectionDocument={handleToggleCollectionDocument}
-              onDeleteCollection={handleDeleteCollection}
-              onOpenCollectionInCopilot={handleOpenCollectionInCopilot}
-            />
-          )}
+          <Suspense
+            fallback={
+              <div
+                role="status"
+                aria-label="Loading workspace module"
+                className="p-6 rounded-2xl bg-[var(--surface-card)] border border-[var(--border-card)] space-y-3 animate-pulse"
+              >
+                <div className="h-5 w-48 rounded bg-[var(--surface-card-elevated)]" />
+                <div className="h-4 w-full max-w-xl rounded bg-[var(--surface-card-inset)]" />
+                <div className="h-32 w-full rounded-xl bg-[var(--surface-card-inset)]" />
+              </div>
+            }
+          >
+            {activeSection === 'overview' && (
+              <WorkspaceOverviewView
+                documents={documents}
+                collections={collections}
+                claims={claims}
+                findings={findings}
+                obligations={obligations}
+                regulatoryChanges={INITIAL_REGULATORY_CHANGES}
+                onNavigate={handleSelectWorkspaceSection}
+              />
+            )}
 
-          {activeSection === 'comparison' && (
-            <ComparisonViewer
-              findings={findings}
-              onUpdateFindingStatus={handleUpdateFindingStatus}
-              mode="comparison"
-            />
-          )}
+            {activeSection === 'documents' && (
+              <DocumentIntelligenceView
+                documents={documents}
+                claims={claims}
+                collections={collections}
+                activeCollectionId={activeCollectionId}
+                onAddClaim={handleAddClaim}
+                onAddDocument={handleAddDocument}
+                onDeleteDocument={handleDeleteDocument}
+                onCreateCollection={handleCreateCollection}
+                onToggleCollectionDocument={handleToggleCollectionDocument}
+                onDeleteCollection={handleDeleteCollection}
+                onOpenCollectionInCopilot={handleOpenCollectionInCopilot}
+              />
+            )}
 
-          {activeSection === 'findings' && (
-            <ComparisonViewer
-              findings={findings}
-              onUpdateFindingStatus={handleUpdateFindingStatus}
-              mode="findings"
-              onOpenInComparison={() => handleSelectWorkspaceSection('comparison')}
-            />
-          )}
+            {activeSection === 'comparison' && (
+              <ComparisonViewer
+                documents={documents}
+                findings={findings}
+                selectedFindingId={selectedFindingId}
+                onSelectFindingId={setSelectedFindingId}
+                onAddFinding={handleAddFinding}
+                onAddDocument={handleAddDocument}
+                onUpdateFindingStatus={handleUpdateFindingStatus}
+                mode="comparison"
+              />
+            )}
 
-          {activeSection === 'research' && (
-            <CopilotAndAgentsView
-              documents={documents}
-              collections={collections}
-              activeCollectionId={activeCollectionId}
-              onSelectCollection={setActiveCollectionId}
-              onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
-            />
-          )}
+            {activeSection === 'findings' && (
+              <ComparisonViewer
+                documents={documents}
+                findings={findings}
+                selectedFindingId={selectedFindingId}
+                onSelectFindingId={setSelectedFindingId}
+                onAddFinding={handleAddFinding}
+                onAddDocument={handleAddDocument}
+                onUpdateFindingStatus={handleUpdateFindingStatus}
+                mode="findings"
+                onOpenInComparison={(findingId) => {
+                  setSelectedFindingId(findingId);
+                  handleSelectWorkspaceSection('comparison');
+                }}
+              />
+            )}
 
-          {activeSection === 'graph' && (
-            <KnowledgeGraphView
-              nodes={INITIAL_GRAPH_NODES}
-              edges={INITIAL_GRAPH_EDGES}
-            />
-          )}
+            {activeSection === 'research' && (
+              <CopilotAndAgentsView
+                documents={documents}
+                collections={collections}
+                activeCollectionId={activeCollectionId}
+                onSelectCollection={setActiveCollectionId}
+                onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
+              />
+            )}
 
-          {activeSection === 'temporal_compliance' && (
-            <RegulatoryTemporalObligationsView
-              regulatoryChanges={INITIAL_REGULATORY_CHANGES}
-              obligations={obligations}
-              temporalSnapshots={INITIAL_TEMPORAL_SNAPSHOTS}
-              onUpdateObligationsWithAudit={handleUpdateObligationsWithAudit}
-            />
-          )}
+            {activeSection === 'graph' && (
+              <KnowledgeGraphView
+                nodes={INITIAL_GRAPH_NODES}
+                edges={INITIAL_GRAPH_EDGES}
+              />
+            )}
 
-          {activeSection === 'multilingual_benchmark' && (
-            <MultilingualAndBenchmarkView
-              multilingualItems={INITIAL_MULTILINGUAL_ITEMS}
-              benchmarkPairs={INITIAL_BENCHMARK_PAIRS}
-            />
-          )}
+            {activeSection === 'temporal_compliance' && (
+              <RegulatoryTemporalObligationsView
+                regulatoryChanges={INITIAL_REGULATORY_CHANGES}
+                obligations={obligations}
+                temporalSnapshots={INITIAL_TEMPORAL_SNAPSHOTS}
+                onUpdateObligationsWithAudit={handleUpdateObligationsWithAudit}
+              />
+            )}
 
-          {activeSection === 'architecture' && <ArchitectureBlueprintView />}
+            {activeSection === 'multilingual_benchmark' && (
+              <MultilingualAndBenchmarkView
+                multilingualItems={INITIAL_MULTILINGUAL_ITEMS}
+                benchmarkPairs={INITIAL_BENCHMARK_PAIRS}
+              />
+            )}
+
+            {activeSection === 'architecture' && <ArchitectureBlueprintView />}
+          </Suspense>
         </main>
 
         {/* Institutional Legal Posture Footer with Official BrandLogo (omitted in full-viewport Copilot mode) */}

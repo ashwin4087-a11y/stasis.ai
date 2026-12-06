@@ -27,6 +27,9 @@ import {
 import {
   formatCitationLocation,
   formatVerificationNotice,
+  isEmptyScopedCollection,
+  pruneDeletedDocumentFromChunkCache,
+  resolveCitationPassageMatch,
   resolveInspectorSources,
   resolveSelectedCitationForResponse,
 } from '../lib/copilotCitationState';
@@ -64,22 +67,6 @@ type ChunkCacheEntry =
   | { status: 'loaded'; chunks: CachedChunk[] }
   | { status: 'unavailable'; chunks: CachedChunk[]; error: string };
 
-function findWhitespaceMatchRange(
-  passage: string,
-  quote: string
-): { start: number; end: number } | null {
-  const words = quote.trim().split(/\s+/).filter(Boolean);
-  if (words.length === 0) return null;
-  const escaped = words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-  try {
-    const match = new RegExp(escaped.join('\\s+')).exec(passage);
-    if (!match) return null;
-    return { start: match.index, end: match.index + match[0].length };
-  } catch {
-    return null;
-  }
-}
-
 function getLocalIsoDate(): string {
   const now = new Date();
   const year = now.getFullYear();
@@ -114,7 +101,11 @@ export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
   const [queryError, setQueryError] = useState<string | null>(null);
   const [copiedCitationKey, setCopiedCitationKey] = useState<string | null>(null);
   const [chunkCache, setChunkCache] = useState<Record<string, ChunkCacheEntry>>({});
+  const [chunkRetryNonce, setChunkRetryNonce] = useState<number>(0);
   const requestedChunkDocsRef = useRef<Set<string>>(new Set());
+  const previousDocIdsRef = useRef<Set<string>>(
+    new Set(documents.map((doc) => doc.id))
+  );
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const highlightedMarkRef = useRef<HTMLElement | null>(null);
   const [selectedCitation, setSelectedCitation] =
@@ -233,6 +224,37 @@ export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
   }, [activeCollectionId, collections]);
 
   useEffect(() => {
+    const validIds = new Set(documents.map((doc) => doc.id));
+    const removedIds = Array.from(previousDocIdsRef.current).filter(
+      (id) => !validIds.has(id)
+    );
+    previousDocIdsRef.current = validIds;
+
+    setSelectedDocumentIds((prev) => {
+      const filtered = prev.filter((id) => validIds.has(id));
+      return filtered.length === prev.length ? prev : filtered;
+    });
+    const staleCachedIds = Object.keys(chunkCache).filter(
+      (docId) => !validIds.has(docId)
+    );
+    if (staleCachedIds.length > 0) {
+      let nextCache = chunkCache;
+      for (const staleId of staleCachedIds) {
+        requestedChunkDocsRef.current.delete(staleId);
+        nextCache = pruneDeletedDocumentFromChunkCache(nextCache, staleId);
+      }
+      setChunkCache(nextCache);
+    }
+    if (
+      selectedCitation &&
+      removedIds.includes(selectedCitation.documentId)
+    ) {
+      setSelectedCitation(null);
+      setIsInspectorOpen(false);
+    }
+  }, [documents, chunkCache, selectedCitation]);
+
+  useEffect(() => {
     if (!selectedCitation) return;
     const docId = selectedCitation.documentId;
     const matchedDoc = documents.find((doc) => doc.id === docId);
@@ -283,7 +305,13 @@ export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
         requestedChunkDocsRef.current.delete(docId);
       }
     };
-  }, [selectedCitation, documents]);
+  }, [selectedCitation, documents, chunkRetryNonce]);
+
+  const handleRetryChunkFetch = (docId: string) => {
+    requestedChunkDocsRef.current.delete(docId);
+    setChunkCache((prev) => pruneDeletedDocumentFromChunkCache(prev, docId));
+    setChunkRetryNonce((n) => n + 1);
+  };
 
   const handleSelectScopeCollection = (collectionId: string) => {
     if (!collectionId) {
@@ -313,6 +341,12 @@ export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
     if (!q) {
       setQueryError(
         'Enter a research question before submitting to the Grounded Copilot.'
+      );
+      return;
+    }
+    if (isEmptyScopedCollection(activeCollectionId, selectedDocumentIds)) {
+      setQueryError(
+        `Collection "${activeCollection?.name || 'Active collection'}" has no indexed PDFs. Select at least one document or switch scope to "All documents".`
       );
       return;
     }
@@ -379,12 +413,26 @@ export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
       );
       return;
     }
+    if (isEmptyScopedCollection(activeCollectionId, selectedDocumentIds)) {
+      setAgentError(
+        `Collection "${activeCollection?.name || 'Active collection'}" has no indexed PDFs. Select at least one document or switch scope to "All documents".`
+      );
+      return;
+    }
     setIsRunningAgents(true);
     setAgentError(null);
     setHumanGateDecision('Pending review');
 
+    const scopedDocumentIds =
+      activeCollectionId !== null || selectedDocumentIds.length > 0
+        ? selectedDocumentIds
+        : undefined;
+
     try {
-      const data = await stasisApi.runWorkflow(agentObjective, assumedDate);
+      const data = await stasisApi.runWorkflow(agentObjective, assumedDate, {
+        domain: selectedDomain,
+        documentIds: scopedDocumentIds,
+      });
       setAgentTrace(data);
     } catch (err: any) {
       setAgentError(
@@ -481,8 +529,13 @@ export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
     }
   };
 
+  const emptyCollectionWarning = isEmptyScopedCollection(
+    activeCollectionId,
+    selectedDocumentIds
+  );
+
   const renderScopeBar = () => (
-    <div className="shrink-0 border-b border-[var(--border-subtle)] bg-[var(--surface-nav)]/75 px-4 py-2">
+    <div className="shrink-0 border-b border-[var(--border-subtle)] bg-[var(--surface-nav)]/75 px-3 sm:px-4 py-2 space-y-1.5">
       <div className="flex items-center justify-between gap-2 caption-4 font-mono whitespace-nowrap overflow-x-auto">
         <div className="flex items-center gap-2 shrink-0">
           <select
@@ -546,11 +599,24 @@ export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
         </div>
 
         <span className="text-[var(--text-metadata)] whitespace-nowrap shrink-0 pl-2">
-          {selectedDocumentIds.length === 0 && !activeCollectionId
-            ? 'All PDFs'
-            : `${selectedDocumentIds.length} scoped`}
+          {uploadedDocuments.length === 0
+            ? '0 indexed PDFs'
+            : selectedDocumentIds.length === 0 && !activeCollectionId
+              ? 'All PDFs'
+              : `${selectedDocumentIds.length} scoped`}
         </span>
       </div>
+      {emptyCollectionWarning && (
+        <div
+          role="status"
+          className="caption-4 font-mono text-[var(--action-primary)] flex items-center gap-1.5"
+        >
+          <WarningCircle size={13} className="shrink-0" />
+          <span>
+            Collection &ldquo;{activeCollection?.name}&rdquo; has 0 indexed documents — add PDFs in Document intelligence or switch to &ldquo;All documents&rdquo;.
+          </span>
+        </div>
+      )}
     </div>
   );
 
@@ -635,7 +701,7 @@ export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
           </span>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           {activeMode === 'copilot' && exchanges.length > 0 && (
             <button
               type="button"
@@ -645,10 +711,11 @@ export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
                 setIsInspectorOpen(false);
                 setQueryError(null);
               }}
-              className="button-xsm py-1.5 px-2.5 text-[var(--text-secondary)] hover:text-[var(--text-primary)] bg-[var(--surface-card)] border border-[var(--border-card)] rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+              aria-label="New chat"
+              className="button-xsm py-1.5 px-2 sm:px-2.5 text-[var(--text-secondary)] hover:text-[var(--text-primary)] bg-[var(--surface-card)] border border-[var(--border-card)] rounded-lg inline-flex items-center gap-1 cursor-pointer"
             >
               <Plus size={14} weight="bold" />
-              <span>New chat</span>
+              <span className="hidden sm:inline">New chat</span>
             </button>
           )}
 
@@ -657,14 +724,16 @@ export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
               type="button"
               onClick={() => setIsInspectorOpen((prev) => !prev)}
               aria-expanded={isInspectorOpen}
-              className={`button-xsm py-1.5 px-2.5 rounded-lg border inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+              className={`button-xsm py-1.5 px-2 sm:px-2.5 rounded-lg border inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
                 isInspectorOpen
                   ? 'bg-[var(--surface-forest)] text-[var(--text-primary)] border-[var(--border-sand)]/50'
                   : 'bg-[var(--surface-card)] text-[var(--text-secondary)] border-[var(--border-card)] hover:text-[var(--text-primary)]'
               }`}
             >
               <BookOpenText size={14} />
-              <span>Sources ({inspectorSources.length})</span>
+              <span>
+                <span className="hidden sm:inline">Sources </span>({inspectorSources.length})
+              </span>
             </button>
           )}
 
@@ -672,13 +741,14 @@ export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
             <button
               type="button"
               onClick={() => setActiveMode('copilot')}
-              className={`button-xsm py-1 px-2.5 rounded-lg whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+              className={`button-xsm py-1 px-2 sm:px-2.5 rounded-lg whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                 activeMode === 'copilot'
                   ? 'bg-[var(--surface-card-elevated)] text-[var(--text-primary)] border border-[var(--border-sand)]/30'
                   : 'text-[var(--text-secondary)] hover:bg-[var(--surface-card-inset)]'
               }`}
             >
-              Grounded Copilot
+              <span className="hidden sm:inline">Grounded Copilot</span>
+              <span className="sm:hidden">Copilot</span>
             </button>
             <button
               type="button"
@@ -969,10 +1039,16 @@ export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
 
           {/* Full-Height Docked Citation Inspector (pinned switcher + scrollable source passage) */}
           {isInspectorOpen && inspectorSources.length > 0 && (
-            <aside
-              aria-label="Citation inspector"
-              className="fixed inset-y-0 right-0 z-40 w-full max-w-md lg:static lg:z-10 lg:w-[410px] xl:w-[440px] h-full flex flex-col border-l border-[var(--border-forest)] bg-[var(--surface-nav)] shrink-0 overflow-hidden"
-            >
+            <>
+              <div
+                onClick={() => setIsInspectorOpen(false)}
+                aria-hidden="true"
+                className="fixed inset-0 z-40 bg-black/60 lg:hidden"
+              />
+              <aside
+                aria-label="Citation inspector"
+                className="fixed inset-y-0 right-0 z-50 w-full max-w-md lg:static lg:z-10 lg:w-[410px] xl:w-[440px] h-full flex flex-col border-l border-[var(--border-forest)] bg-[var(--surface-nav)] shrink-0 overflow-hidden"
+              >
               <div className="shrink-0 px-5 py-3 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2">
                 <div>
                   <div className="caption-4 font-mono text-[var(--action-primary)]">
@@ -993,7 +1069,7 @@ export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
               </div>
 
               {/* Pinned Source Switcher List */}
-              <div className="shrink-0 px-5 py-3 border-b border-[var(--border-subtle)] space-y-1.5 bg-[var(--surface-nav)]">
+              <div className="shrink-0 max-h-36 overflow-y-auto px-5 py-3 border-b border-[var(--border-subtle)] space-y-1.5 bg-[var(--surface-nav)]">
                 {inspectorSources.map((src, idx) => {
                   const isActiveSrc =
                     selectedCitation?.documentId === src.documentId &&
@@ -1054,41 +1130,12 @@ export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
                         ? cacheEntry.chunks
                         : [];
 
-                  let matchedChunk: CachedChunk | null = null;
-                  let matchRange: { start: number; end: number } | null = null;
-                  const samePageChunks = availableChunks.filter(
-                    (chunk) => chunk.page_number === selectedCitation.page
-                  );
-
-                  for (const chunk of samePageChunks) {
-                    const range = findWhitespaceMatchRange(
-                      chunk.content,
-                      selectedCitation.verbatimQuote
+                  const { chunk: matchedChunk, range: matchRange } =
+                    resolveCitationPassageMatch(
+                      availableChunks,
+                      selectedCitation.verbatimQuote,
+                      selectedCitation.page
                     );
-                    if (range) {
-                      matchedChunk = chunk;
-                      matchRange = range;
-                      break;
-                    }
-                  }
-
-                  if (!matchedChunk) {
-                    for (const chunk of availableChunks) {
-                      const range = findWhitespaceMatchRange(
-                        chunk.content,
-                        selectedCitation.verbatimQuote
-                      );
-                      if (range) {
-                        matchedChunk = chunk;
-                        matchRange = range;
-                        break;
-                      }
-                    }
-                  }
-
-                  if (!matchedChunk && samePageChunks.length > 0) {
-                    matchedChunk = samePageChunks[0];
-                  }
 
                   const isLoadingChunks =
                     !(matchedDoc && matchedDoc.provisions.length > 0) &&
@@ -1202,7 +1249,7 @@ export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
                         )}
 
                         {!isLoadingChunks && !matchedChunk && (
-                          <div className="p-4 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-2xl space-y-2 overflow-y-auto">
+                          <div className="p-4 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-2xl space-y-2.5 overflow-y-auto">
                             <p className="font-mono caption-3 text-[var(--text-primary)]">
                               &ldquo;{selectedCitation.verbatimQuote}&rdquo;
                             </p>
@@ -1210,6 +1257,19 @@ export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
                               {unavailableError ||
                                 `Surrounding source passage unavailable for page ${selectedCitation.page}.`}
                             </p>
+                            {unavailableError && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleRetryChunkFetch(
+                                    selectedCitation.documentId
+                                  )
+                                }
+                                className="button-xsm py-1.5 px-2.5 bg-[var(--surface-card-inset)] border border-[var(--border-card)] rounded-lg text-[var(--text-primary)] hover:border-[var(--border-sand)]/50 cursor-pointer"
+                              >
+                                Retry loading passage
+                              </button>
+                            )}
                           </div>
                         )}
                       </div>
@@ -1229,7 +1289,8 @@ export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
                     </div>
                   );
                 })()}
-            </aside>
+              </aside>
+            </>
           )}
         </div>
       )}
@@ -1245,14 +1306,16 @@ export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
               <div className="flex flex-col md:flex-row md:items-center justify-between gap-2">
               <div>
                 <div className="caption-3 font-mono text-[var(--action-primary)]">
-                  STAGED ANALYSIS · SINGLE MODEL CALL
+                  STAGED ANALYSIS · SINGLE MODEL CALL (LEGAL-FOCUSED DRAFT)
                 </div>
                 <h2 className="title-1 text-[var(--text-primary)] mt-1">
                   Generate a staged legal-analysis draft
                 </h2>
               </div>
               <span className="caption-3 font-mono text-[var(--text-metadata)]">
-                Single structured model draft; review citations before relying on output.
+                {agentTrace.executionMode === 'illustrative_sample'
+                  ? 'Showing illustrative static preview until submitted.'
+                  : 'Single structured model draft; review citations before relying on output.'}
               </span>
             </div>
 

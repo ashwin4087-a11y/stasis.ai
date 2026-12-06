@@ -5,11 +5,12 @@ import type {
   StatutoryObligation,
 } from '../types/stasis';
 
-const configuredBaseUrl = import.meta.env.VITE_STASIS_API_BASE_URL;
+const configuredBaseUrl = import.meta.env?.VITE_STASIS_API_BASE_URL;
 const API_BASE_URL = (
   configuredBaseUrl || 'http://localhost:8000/api/v1'
 ).replace(/\/+$/, '');
-const configuredApiToken = (import.meta.env.VITE_STASIS_API_TOKEN || '').trim();
+const ROOT_API_URL = API_BASE_URL.replace(/\/api\/v1$/, '');
+const configuredApiToken = (import.meta.env?.VITE_STASIS_API_TOKEN || '').trim();
 
 export interface CopilotCitation {
   documentId: string;
@@ -98,6 +99,7 @@ export interface StoredDocument {
   original_filename: string;
   sha256_checksum: string;
   page_count: number;
+  domain?: ResearchDomain;
   jurisdiction: string | null;
   publication_date: string | null;
   commencement_date: string | null;
@@ -110,6 +112,57 @@ export interface StoredDocument {
     section_reference: string | null;
     content: string;
   }[];
+}
+
+export interface ComparisonProvisionInput {
+  documentId: string;
+  documentTitle: string;
+  section: string;
+  page: number;
+  text: string;
+  jurisdiction?: string | null;
+  publicationDate?: string | null;
+  commencementDate?: string | null;
+  effectiveFrom?: string | null;
+  effectiveUntil?: string | null;
+}
+
+export interface FindingComparisonRequest {
+  provisionA: ComparisonProvisionInput;
+  provisionB: ComparisonProvisionInput;
+  asOfDate: string;
+}
+
+export interface FindingComparisonResponse {
+  evidenceSufficient: boolean;
+  semanticRelationship: 'contradiction' | 'entailment' | 'neutral';
+  legalRelationship:
+    | 'amendment'
+    | 'exception'
+    | 'supersession'
+    | 'repeal'
+    | 'none';
+  outputLabel:
+    | 'Potential contradiction detected'
+    | 'Possible contradiction; legal context required'
+    | 'No contradiction established'
+    | 'Insufficient evidence';
+  temporalApplicability: {
+    sameJurisdiction: boolean | null;
+    provisionAActive: boolean | null;
+    provisionBActive: boolean | null;
+    effectivePeriodsOverlap: boolean | null;
+    asOfDate: string;
+    explanation: string;
+  };
+  sources: {
+    documentId: string;
+    documentTitle: string;
+    section: string;
+    page: number;
+  }[];
+  explanation: string;
+  uncertaintyNote: string;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -139,6 +192,16 @@ export const stasisApi = {
     return getJson<{
       items: NonNullable<StoredDocument['chunks']>;
     }>(`documents/${encodeURIComponent(documentId)}/chunks`);
+  },
+
+  deleteDocument(documentId: string) {
+    return requestJson<{
+      document_id: string;
+      deleted: boolean;
+      file_deleted: boolean;
+    }>(`${API_BASE_URL}/documents/${encodeURIComponent(documentId)}`, {
+      method: 'DELETE',
+    });
   },
 
   uploadDocument(
@@ -220,11 +283,35 @@ export const stasisApi = {
     });
   },
 
-  runWorkflow(researchObjective: string, assumedDate: string) {
-    return postJson<AgentWorkflowResponse>('agent-workflow/', {
+  runWorkflow(
+    researchObjective: string,
+    assumedDate: string,
+    options?: {
+      domain?: ResearchDomain;
+      documentIds?: string[];
+    }
+  ) {
+    const payload: Record<string, unknown> = {
       researchObjective,
       assumedDate,
-    });
+    };
+    if (options?.domain) {
+      payload.domain = options.domain;
+    }
+    if (options?.documentIds !== undefined) {
+      payload.documentIds = options.documentIds;
+    }
+    return postJson<AgentWorkflowResponse>('agent-workflow/', payload);
+  },
+
+  compareFindings(input: FindingComparisonRequest) {
+    return postJson<FindingComparisonResponse>('findings/compare', input);
+  },
+
+  probeHealth(target: 'root' | 'v1') {
+    const url =
+      target === 'root' ? `${ROOT_API_URL}/health` : `${API_BASE_URL}/health`;
+    return requestJson<Record<string, unknown>>(url, { method: 'GET' });
   },
 };
 
@@ -282,6 +369,20 @@ async function getJson<TResponse>(path: string): Promise<TResponse> {
   });
 }
 
+/**
+ * Extract an unambiguous leading ISO date (YYYY-MM-DD) from document metadata strings
+ * that may contain statutory annotations (e.g. "2025-08-01 (via S.O. 2891(E))"),
+ * returning null for ambiguous multi-date or non-date values.
+ */
+export function toIsoDateOrNull(value: string | null | undefined): string | null {
+  if (!value) return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  const matches = trimmed.match(/\b\d{4}-\d{2}-\d{2}\b/g);
+  if (!matches || matches.length !== 1) return null;
+  return trimmed.startsWith(matches[0]) ? matches[0] : null;
+}
+
 export function toLegalDocument(stored: StoredDocument): LegalDocument {
   const dateRange = stored.effective_from
     ? `[${stored.effective_from}, ${stored.effective_until || '∞'})`
@@ -290,6 +391,7 @@ export function toLegalDocument(stored: StoredDocument): LegalDocument {
     id: stored.id,
     title: stored.title,
     type: 'Uploaded PDF',
+    domain: stored.domain || 'legal',
     jurisdiction: stored.jurisdiction || 'Unknown',
     authority: 'Not provided',
     publicationDate: stored.publication_date,

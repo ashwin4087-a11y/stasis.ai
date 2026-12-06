@@ -25,6 +25,7 @@ interface DocumentIntelligenceViewProps {
   activeCollectionId: string | null;
   onAddClaim: (newClaim: LegalClaim) => void;
   onAddDocument: (newDoc: LegalDocument) => void;
+  onDeleteDocument?: (documentId: string) => Promise<void>;
   onCreateCollection: (input: {
     name: string;
     domain: ResearchDomain;
@@ -47,6 +48,7 @@ export const DocumentIntelligenceView: React.FC<
   activeCollectionId,
   onAddClaim,
   onAddDocument,
+  onDeleteDocument,
   onCreateCollection,
   onToggleCollectionDocument,
   onDeleteCollection,
@@ -64,7 +66,8 @@ export const DocumentIntelligenceView: React.FC<
     'Occupational Safety, Health and Working Conditions Code, 2020'
   );
   const [extractPage, setExtractPage] = useState<number>(19);
-  const [extractJurisdiction] = useState<string>('Central (India)');
+  const [extractJurisdiction, setExtractJurisdiction] =
+    useState<string>('Central (India)');
   const [isExtracting, setIsExtracting] = useState<boolean>(false);
   const [extractError, setExtractError] = useState<string | null>(null);
   const [lastExtractedVerified, setLastExtractedVerified] = useState<
@@ -77,6 +80,9 @@ export const DocumentIntelligenceView: React.FC<
   const [isUploading, setIsUploading] = useState<boolean>(false);
   const [isLoadingStoredDocuments, setIsLoadingStoredDocuments] =
     useState<boolean>(false);
+  const [isLoadingSelectedChunks, setIsLoadingSelectedChunks] =
+    useState<boolean>(false);
+  const [deletingDocId, setDeletingDocId] = useState<string | null>(null);
   const [storedDocumentsError, setStoredDocumentsError] = useState<
     string | null
   >(null);
@@ -180,6 +186,7 @@ export const DocumentIntelligenceView: React.FC<
     }
 
     setStoredDocumentsError(null);
+    setIsLoadingSelectedChunks(true);
     try {
       const { items } = await stasisApi.getDocumentChunks(document.id);
       if (requestId !== chunkLoadRequest.current) return;
@@ -204,12 +211,42 @@ export const DocumentIntelligenceView: React.FC<
           ? error.message
           : 'Could not load stored document passages.'
       );
+    } finally {
+      if (requestId === chunkLoadRequest.current) {
+        setIsLoadingSelectedChunks(false);
+      }
+    }
+  };
+
+  const handleDeleteUploadedDocument = async (document: LegalDocument) => {
+    if (!onDeleteDocument || document.type !== 'Uploaded PDF') return;
+    setDeletingDocId(document.id);
+    setStoredDocumentsError(null);
+    setUploadSuccessBanner(null);
+    try {
+      await onDeleteDocument(document.id);
+      setCollectionSelectedDocIds((prev) =>
+        prev.filter((id) => id !== document.id)
+      );
+      if (selectedDocId === document.id) {
+        const remaining = documents.find((d) => d.id !== document.id);
+        setSelectedDocId(remaining?.id || '');
+      }
+    } catch (error) {
+      setStoredDocumentsError(
+        error instanceof Error
+          ? error.message
+          : 'Could not delete uploaded PDF.'
+      );
+    } finally {
+      setDeletingDocId(null);
     }
   };
 
   const handleRunLiveExtraction = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!extractText.trim()) {
+      setLastExtractedVerified(null);
       setExtractError(
         'Enter statutory provision text before running structured claim extraction.'
       );
@@ -517,9 +554,27 @@ export const DocumentIntelligenceView: React.FC<
                         )}…`}
                       />
                     </div>
-                    <h2 className="title-1 text-[var(--text-primary)] mt-1">
-                      {selectedDoc.title}
-                    </h2>
+                    <div className="flex items-start justify-between gap-2">
+                      <h2 className="title-1 text-[var(--text-primary)] mt-1">
+                        {selectedDoc.title}
+                      </h2>
+                      {selectedDoc.type === 'Uploaded PDF' && onDeleteDocument && (
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteUploadedDocument(selectedDoc)}
+                          disabled={deletingDocId === selectedDoc.id}
+                          className="button-xsm py-1.5 px-2.5 bg-[var(--surface-card-inset)] border border-[var(--border-card)] rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-50 flex items-center gap-1.5 shrink-0 cursor-pointer"
+                          aria-label={`Delete ${selectedDoc.title}`}
+                        >
+                          <Trash size={14} />
+                          <span>
+                            {deletingDocId === selectedDoc.id
+                              ? 'Deleting...'
+                              : 'Delete PDF'}
+                          </span>
+                        </button>
+                      )}
+                    </div>
                     <div className="caption-3 font-mono text-[var(--text-metadata)] mt-1">
                       Valid period (daterange): {selectedDoc.effectivePeriod}
                     </div>
@@ -530,37 +585,50 @@ export const DocumentIntelligenceView: React.FC<
                       Section aware extracted provisions (provisos and
                       explanations attached)
                     </div>
-                    {selectedDoc.provisions.map((prov) => (
+                    {isLoadingSelectedChunks ? (
                       <div
-                        key={prov.id}
-                        className="p-4 bg-[var(--surface-card-inset)] border border-[var(--border-subtle)] rounded-lg space-y-2"
+                        role="status"
+                        className="p-4 bg-[var(--surface-card-inset)] border border-[var(--border-subtle)] rounded-lg caption-2 font-mono text-[var(--text-muted)] animate-pulse"
                       >
-                        <div className="flex flex-wrap items-center justify-between gap-2 caption-3 font-mono">
-                          <span className="text-[var(--text-primary)]">
-                            {prov.section} · {prov.title}
-                          </span>
-                          <span className="text-[var(--action-primary)]">
-                            {selectedDoc.version} · Page {prov.page} ·{' '}
-                            {prov.status}
-                          </span>
-                        </div>
-                        <p className="caption-2 font-mono text-[var(--text-secondary)]">
-                          &ldquo;{prov.text}&rdquo;
-                        </p>
-                        {prov.proviso && (
-                          <div className="pt-2 border-t border-[var(--border-subtle)] caption-4 font-mono text-[var(--action-primary)]">
-                            <strong>Attached proviso:</strong> &ldquo;
-                            {prov.proviso}&rdquo;
-                          </div>
-                        )}
-                        {prov.explanation && (
-                          <div className="pt-2 border-t border-[var(--border-subtle)] caption-4 font-mono text-[var(--text-metadata)]">
-                            <strong>Attached explanation:</strong> &ldquo;
-                            {prov.explanation}&rdquo;
-                          </div>
-                        )}
+                        Loading persisted chunks from backend...
                       </div>
-                    ))}
+                    ) : selectedDoc.provisions.length === 0 ? (
+                      <div className="p-4 bg-[var(--surface-card-inset)] border border-[var(--border-subtle)] rounded-lg caption-2 text-[var(--text-secondary)]">
+                        No extracted passages loaded yet for this document.
+                      </div>
+                    ) : (
+                      selectedDoc.provisions.map((prov) => (
+                        <div
+                          key={prov.id}
+                          className="p-4 bg-[var(--surface-card-inset)] border border-[var(--border-subtle)] rounded-lg space-y-2"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2 caption-3 font-mono">
+                            <span className="text-[var(--text-primary)]">
+                              {prov.section} · {prov.title}
+                            </span>
+                            <span className="text-[var(--action-primary)]">
+                              {selectedDoc.version} · Page {prov.page} ·{' '}
+                              {prov.status}
+                            </span>
+                          </div>
+                          <p className="caption-2 font-mono text-[var(--text-secondary)]">
+                            &ldquo;{prov.text}&rdquo;
+                          </p>
+                          {prov.proviso && (
+                            <div className="pt-2 border-t border-[var(--border-subtle)] caption-4 font-mono text-[var(--action-primary)]">
+                              <strong>Attached proviso:</strong> &ldquo;
+                              {prov.proviso}&rdquo;
+                            </div>
+                          )}
+                          {prov.explanation && (
+                            <div className="pt-2 border-t border-[var(--border-subtle)] caption-4 font-mono text-[var(--text-metadata)]">
+                              <strong>Attached explanation:</strong> &ldquo;
+                              {prov.explanation}&rdquo;
+                            </div>
+                          )}
+                        </div>
+                      ))
+                    )}
                   </div>
                 </div>
               )}
@@ -781,6 +849,22 @@ export const DocumentIntelligenceView: React.FC<
                     className="w-full py-2 px-3 caption-2 bg-[var(--surface-card-inset)] border border-[var(--border-subtle)] rounded-lg text-[var(--text-primary)]"
                   />
                 </div>
+                  <div>
+                    <label
+                      htmlFor="extract-jurisdiction"
+                      className="block caption-2 text-[var(--text-secondary)] mb-1"
+                    >
+                      Jurisdiction
+                    </label>
+                    <input
+                      id="extract-jurisdiction"
+                      type="text"
+                      value={extractJurisdiction}
+                      onChange={(e) => setExtractJurisdiction(e.target.value)}
+                      className="w-full py-2 px-3 caption-2 font-mono bg-[var(--surface-card-inset)] border border-[var(--border-subtle)] rounded-lg text-[var(--text-primary)]"
+                    />
+                  </div>
+                </div>
                 <div className="grid grid-cols-2 gap-2">
                   <div>
                     <label
@@ -813,7 +897,6 @@ export const DocumentIntelligenceView: React.FC<
                     />
                   </div>
                 </div>
-              </div>
 
               <div>
                 <label

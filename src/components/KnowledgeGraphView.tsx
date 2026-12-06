@@ -1,12 +1,5 @@
 import React, { useState } from 'react';
 import { GraphNode, GraphEdge } from '../types/stasis';
-import {
-  ViewPreviewState,
-  WorkspaceStateToolbar,
-  WorkspaceSkeleton,
-  WorkspaceEmptyState,
-  WorkspaceErrorState,
-} from './shared/WorkspaceStates';
 
 interface KnowledgeGraphViewProps {
   nodes: GraphNode[];
@@ -17,7 +10,6 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
   nodes,
   edges,
 }) => {
-  const [viewState, setViewState] = useState<ViewPreviewState>('ready');
   const [selectedNodeId, setSelectedNodeId] = useState<string>('NODE-RULE-51');
   const [edgeFilter, setEdgeFilter] = useState<string>('ALL');
 
@@ -140,36 +132,14 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
         </div>
       </div>
 
-      <WorkspaceStateToolbar
-        viewState={viewState}
-        onChangeState={setViewState}
-      />
+      <div className="p-4 rounded-2xl bg-[var(--surface-card)] border border-[var(--border-card)] caption-2 text-[var(--text-secondary)]">
+        <strong className="font-mono text-[var(--text-primary)]">
+          ILLUSTRATIVE STATIC PREVIEW:
+        </strong>{' '}
+        This relationship graph renders static sample corpus nodes and edges and is not connected to a live graph database or automatic document extraction pipeline.
+      </div>
 
-      {viewState === 'loading' && <WorkspaceSkeleton variant="graph" />}
-
-      {viewState === 'empty' && (
-        <WorkspaceEmptyState
-          title="No statutory relationship nodes match the current filter"
-          description="Reset the edge filter to inspect how Central Acts, Rules, Amendment Notifications, Commencement Orders and State Provisos connect."
-          actionLabel="Show all relationship edges"
-          onAction={() => {
-            setEdgeFilter('ALL');
-            setViewState('ready');
-          }}
-        />
-      )}
-
-      {viewState === 'error' && (
-        <WorkspaceErrorState
-          title="Knowledge graph edge traversal failed"
-          explanation="A cyclic reference between an amending rule and a pending commencement notification prevented the graph layout from resolving."
-          nextStep="Restore the verified statutory hierarchy snapshot to inspect node provenance."
-          onRetry={() => setViewState('ready')}
-        />
-      )}
-
-      {viewState === 'ready' && (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           {/* Interactive Graph Canvas on Deep Forest Background */}
           <div className="lg:col-span-2 p-6 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-3xl overflow-x-auto space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2 caption-2 text-[var(--text-secondary)]">
@@ -390,7 +360,6 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
             </div>
           </div>
         </div>
-      )}
     </div>
   );
 };
