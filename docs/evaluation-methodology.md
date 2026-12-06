@@ -1,5 +1,7 @@
 # STASIS.ai — Evaluation & Benchmark Methodology
 
+> **Status note:** This document describes the planned evaluation protocol and isolation rules. Automated benchmark runners, `benchmark_pairs`, and `model_runs` database tables are not implemented yet; the frontend Multilingual & Benchmark view renders an illustrative static preview.
+
 ## 1. The Central Experiment
 Evaluate whether structured legal claim extraction plus temporal/jurisdictional context detects genuine inconsistencies more reliably than:
 - **Baseline A**: Direct LLM comparison of two raw legal passages.

@@ -4,23 +4,27 @@ Base path: `/api/v1`. Pydantic schemas reject unknown input fields and expose
 camel-case JSON names where those names are part of the frontend contract.
 When `STASIS_API_TOKEN` is set, all `/api/v1/*` business routers require the
 `X-Stasis-Api-Key` header (checked in constant time; `/health` and
-`/api/v1/health` remain public). When `STASIS_API_TOKEN` is empty, local requests
-work without the header.
+`/api/v1/health` remain public). Outside local development (`ENVIRONMENT` not in
+`development`, `dev`, or `local`), `STASIS_API_TOKEN` is required at startup and
+OpenAPI/Swagger/ReDoc routes are disabled. When `ENVIRONMENT` is local
+development and `STASIS_API_TOKEN` is empty, local requests work without the header.
 
 ## System and document endpoints
 
 | Method and path | Behavior |
 | --- | --- |
-| `GET /health` | Process/version/configuration-presence response. Does not connect to PostgreSQL. |
-| `GET /api/v1/health` | PostgreSQL and pgvector probe; returns `degraded` if unavailable. |
-| `GET /api/v1/documents/` | List persisted document metadata. Requires database. |
+| `GET /health` | Sanitized liveness response (service name, version, horizon; no database/config details). |
+| `GET /api/v1/health` | PostgreSQL connectivity and pgvector extension boolean probe (`connected`, `vector_extension_available`; no DB version/error disclosure). |
+| `GET /api/v1/documents/` | List persisted document metadata with optional `?domain=legal\|academic` filter. Requires database. |
 | `GET /api/v1/documents/{document_id}/chunks` | Return ordered stored passages. Requires database; unknown ID returns 404. |
 | `POST /api/v1/documents/upload` | Multipart PDF plus optional `domain` (`legal` default or `academic`) and jurisdiction/date metadata; returns document and chunks. |
+| `DELETE /api/v1/documents/{document_id}` | Delete a document (cascading pages/chunks) and its stored PDF cleanly; unknown ID returns 404. |
+| `GET /api/v1/documents/storage/reconciliation` | Read-only dry-run audit comparing stored PDFs against DB paths (`orphan_files`, `missing_files`, sanitized folder basename). |
 
 Upload validation returns 415 for non-PDF extension/signature, 413 when the
-configured size limit is exceeded, 422 for invalid/password-protected or
-textless PDFs, 409 for a duplicate SHA-256 checksum, and 503 for storage or
-database failures. Only text-based PDFs are supported; there is no OCR.
+configured size limit is exceeded, 422 for invalid/control-char filenames or
+password-protected/textless PDFs, 409 for a duplicate SHA-256 checksum, and 503
+for storage or database failures. Only text-based PDFs are supported; there is no OCR.
 
 ## Migrated capabilities
 
@@ -62,11 +66,7 @@ certification.
 
 ### `POST /api/v1/agent-workflow/`
 
-Request: research objective and optional assumed date. The backend retrieves
-evidence and performs one structured local Ollama call. Response includes five
-summary sections for compatibility with the UI, but `executionMode` is always
-`single_model_call`; verification flags remain false because no independent
-verification stage runs.
+Request: `researchObjective`, optional `assumedDate`, optional `domain` (`"legal"` default or `"academic"`), and optional `documentIds` list. The backend enforces domain isolation and scoped retrieval, then performs one structured local Ollama call. Response includes five summary sections for compatibility with the UI, but `executionMode` is always `single_model_call`; verification flags remain false because no independent verification stage runs.
 
 ### `POST /api/v1/findings/compare`
 
@@ -95,7 +95,8 @@ Claim/finding storage and a background worker/job table are not implemented.
 - 413 / 415: upload size / file type rejected.
 - 501: route functionality explicitly not implemented.
 - 502: model provider failure or output/provenance validation failure.
-- 503: missing required config, database, or file storage service.
+- 503: missing required config, database, or file storage service (or missing auth token outside local dev).
+- 504: local model inference timed out (`OLLAMA_TIMEOUT_SECONDS`).
 
 The frontend API client reports response `detail` messages; it uses
 `VITE_STASIS_API_BASE_URL`, defaulting to `http://localhost:8000/api/v1`.

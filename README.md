@@ -200,17 +200,16 @@ The following distinction is important: the target architecture is not a claim t
 
 | Area | Repository status |
 |---|---|
-| React/Vite frontend | Active Research Workspace + Citation Inspector + Workspace Modules |
-| Vite dev server | Serves the frontend via `npm run dev` (`vite`) |
-| FastAPI application | Active `/api/v1` backend |
-| SQLAlchemy models and Alembic foundation | Active in the backend |
-| PDF ingestion and page-aware retrieval | Implemented with PyMuPDF and page/section metadata |
-| PostgreSQL + pgvector | Implemented hybrid vector + FTS + RRF retrieval |
-| Local Ollama inference | All LLM generation endpoints (`copilot`, `copilot/generate`, `claims/extract`, `policy-audit`, `findings/compare`, `agent-workflow`) use local Ollama (`qwen2.5:3b`) |
-| Local embedding and reranking | `all-MiniLM-L6-v2` embeddings + `ms-marco-MiniLM-L-6-v2` reranking |
-| Complete PDF-to-cited-answer workflow | Implemented and verified across Legal and Academic domains |
-| Domain-independent workflows | Legal and Academic domain profiles via `DomainProfile` |
-| Provision comparison and legal relationship analysis | Model-assisted semantic/legal classification with deterministic temporal applicability |
+| React/Vite frontend | Active Research Workspace, Citation Inspector, and lazy-loaded workspace modules |
+| Vite dev & preview | `npm run dev` (`vite` on `:5173`), `npm run build` + `npm run preview` (`:4173`) |
+| FastAPI application | Active `/api/v1` modular monolith backend |
+| SQLAlchemy & Alembic | Applied `0001_document_chunks` and `0002_domain_hnsw` (`documents.domain` + HNSW index) |
+| PDF ingestion & lifecycle | PyMuPDF section/page chunking, duplicate SHA-256 detection, safe deletion (`DELETE`), dry-run reconciliation |
+| PostgreSQL + pgvector | Hybrid HNSW cosine vector + `websearch_to_tsquery` FTS + RRF retrieval with domain & temporal isolation |
+| Local Ollama inference | Copilot, claim extraction, policy audit (batched + clause pre-check), provision comparison, and single-call workflow use Ollama (`qwen2.5:3b`) |
+| Local embeddings & reranking | `all-MiniLM-L6-v2` embeddings + `ms-marco-MiniLM-L-6-v2` cross-encoder reranking |
+| Complete PDF-to-cited-answer workflow | Verified end-to-end across Legal and Academic domain profiles (`DomainProfile`) |
+| Static illustrative previews | Knowledge Graph, Multilingual/Benchmark tables, Temporal/Change timelines, and initial workflow trace remain illustrative UI previews |
 
 **Local-inference scope:** All FastAPI generation and structured extraction workflows use local Ollama (`qwen2.5:3b`) and local Sentence Transformers with zero external or paid API dependencies.
 
@@ -230,62 +229,80 @@ ollama run qwen2.5:3b
 
 Keep Ollama running while using the API. Its default API address is `http://localhost:11434`. The backend never downloads model weights at startup.
 
-### Requirements
+### Requirements (Windows without Docker)
 
-- Node.js and npm
-- Python 3.11+
-- Ollama (`qwen2.5:3b`) for local LLM generation
-- PostgreSQL with permission to enable the `vector` extension
-- Network access once to download the local HuggingFace embedding and reranking models (cached locally thereafter)
-- Git
+- **Node.js and npm** (for React, Vite `5173`/`4173`, `tsc`, and `tsx` tests)
+- **Python 3.11+** (tested with 3.11.9)
+- **Ollama** (`qwen2.5:3b` pulled locally for LLM generation)
+- **PostgreSQL 18+** with `pgvector` extension enabled (`CREATE EXTENSION IF NOT EXISTS vector;`)
+- Initial HuggingFace cache download once for `sentence-transformers/all-MiniLM-L6-v2` and `cross-encoder/ms-marco-MiniLM-L-6-v2`
+- **Git**
 
 ## Configure and run
 
-Create the root environment file for the Vite frontend:
+### 1. Frontend environment & startup
+
+Create the root environment file for Vite if overriding defaults:
 
 ```powershell
 Copy-Item .env.example .env
 ```
 
-Set `VITE_STASIS_API_BASE_URL` if FastAPI is not at its default local URL (`http://localhost:8000/api/v1`), and optionally set `VITE_STASIS_API_TOKEN` if `STASIS_API_TOKEN` is configured on FastAPI.
+- `VITE_STASIS_API_BASE_URL`: FastAPI base URL (defaults to `http://localhost:8000/api/v1`).
+- `VITE_STASIS_API_TOKEN`: Optional client token matching `STASIS_API_TOKEN` for trusted local/private testing. Note that `VITE_*` variables are embedded into built browser JS; untrusted multi-user deployments should keep it unset and inject auth at a reverse proxy.
 
-Run the frontend development server:
+Install dependencies and start Vite dev server or production preview:
 
-```bash
+```powershell
 npm install
-npm run dev
+npm run dev       # Vite dev server (default http://localhost:5173)
+npm run build     # Production build -> dist/
+npm run preview   # Production bundle preview (default http://localhost:4173)
 ```
 
-Vite serves the frontend development workspace (default port `5173`).
+### 2. PostgreSQL & pgvector setup
 
-### FastAPI backend
+Create the database and enable `pgvector` before running migrations:
+
+```sql
+CREATE DATABASE stasis_ai;
+\c stasis_ai
+CREATE EXTENSION IF NOT EXISTS vector;
+```
+
+### 3. FastAPI backend, migrations & startup
 
 From the repository root, using PowerShell:
 
 ```powershell
 Set-Location backend
 python -m venv .venv
-.\\.venv\\Scripts\\Activate.ps1
-python -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
 Copy-Item .env.example .env
-# Configure DATABASE_URL for database-backed routes and Ollama / local model
-# settings for local generation, embeddings, and reranking.
-python -m alembic upgrade head
-uvicorn app.main:app --reload --port 8000
+# Edit backend/.env: set DATABASE_URL, OLLAMA_MODEL, model names, STASIS_API_TOKEN (required outside dev), and ALLOWED_ORIGINS
+.\.venv\Scripts\python.exe -m alembic upgrade head
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-`GET /health` checks that the API process is up. `GET /api/v1/health` also probes the database and pgvector extension; it reports `degraded` until both are available. An empty `DATABASE_URL` is allowed for startup and health inspection, but database-backed routes will not work.
+`backend/app/core/config.py` anchors `.env` loading explicitly to `backend/.env` regardless of working directory and wraps `DATABASE_URL` and `STASIS_API_TOKEN` in Pydantic `SecretStr`.
+
+### Security configuration
+
+- **API authentication:** All `/api/v1/*` business routers enforce `X-Stasis-Api-Key` via constant-time `hmac.compare_digest` when `STASIS_API_TOKEN` is set.
+- **Production vs. local dev:** When `ENVIRONMENT` is not `development`, `dev`, or `local`, `STASIS_API_TOKEN` is strictly required (fail-closed startup and runtime check), and `/docs`, `/redoc`, and `/api/v1/openapi.json` are disabled.
+- **Health endpoints & errors:** `/health` returns sanitized liveness metadata without config flags; `/api/v1/health` probes PostgreSQL connectivity and `pgvector` readiness without disclosing PostgreSQL version strings or raw connection errors. Exception handlers and `/api/v1/documents/storage/reconciliation` suppress internal paths, environment variable names, and tracebacks.
+- **CORS:** `ALLOWED_ORIGINS` explicitly lists trusted origins including Vite dev (`5173`) and preview (`4173`), disallows `"*"` wildcards, disables credentials, and restricts methods/headers to `GET, POST, DELETE, OPTIONS` and `Content-Type, X-Stasis-Api-Key, Accept`.
 
 ## Implemented API workflows
 
-- Upload text-based PDFs. PyMuPDF stores page text and section-aware chunks; document metadata and vectors are persisted in PostgreSQL.
-- Search combines pgvector cosine ranking and PostgreSQL keyword ranking using reciprocal-rank fusion, then reranks candidates with a cross-encoder.
-- Copilot receives selected passages only. Its quotations are checked against both the retrieved chunk and persisted source-page text.
-- Claim extraction validates its quote against the submitted source text.
-- Policy audit validates returned excerpts against the submitted policy and requires one result per requested obligation. It is not a legal compliance determination.
-- Provision comparison separates semantic from legal relationships and reports date/jurisdiction uncertainty. The workflow endpoint is one local Ollama structured call, not five autonomous agents.
-
-Persistent claim/finding lists and asynchronous analysis jobs are not implemented and return HTTP 501. Scanned PDFs requiring OCR are rejected.
+- `POST /api/v1/documents/upload` — Validates `.pdf` extension, `%PDF-` signature, filename control characters, size cap (`MAX_UPLOAD_SIZE_MB`), and SHA-256 uniqueness before PyMuPDF chunking, embedding, local PDF write, and PostgreSQL persistence (supports `domain`: `legal` or `academic`).
+- `GET /api/v1/documents/` (`?domain=legal|academic`), `GET /api/v1/documents/{document_id}/chunks`, `DELETE /api/v1/documents/{document_id}` (safe transactional DB cascade + staged physical PDF removal), and `GET /api/v1/documents/storage/reconciliation` (read-only dry-run audit).
+- `POST /api/v1/copilot/` — Domain-isolated (`legal` default or `academic`) hybrid pgvector HNSW + FTS + RRF + cross-encoder retrieval, multi-turn follow-up contextualisation, verbatim quotation + source-page verification (including split words, ligatures, numbers, negations, and same-page straddling chunks), and fail-closed HTTP 502 / abstention on insufficient evidence.
+- `POST /api/v1/claims/extract` — Structured claim extraction with verbatim source substring check (`verbatimVerified`).
+- `POST /api/v1/policy-audit/` — Obligation batching, `OLLAMA_NUM_CTX`-bounded policy windowing, deterministic clause-candidate verification on misses, and verbatim policy excerpt validation.
+- `POST /api/v1/findings/compare` — Separate semantic vs. legal classification combined with deterministic jurisdiction and half-open `[effective_from, effective_until)` applicability checks.
+- `POST /api/v1/agent-workflow/` — Enforces `domain` and optional `documentIds` scoping on retrieval followed by a single structured Ollama call (`executionMode="single_model_call"`).
+- `GET /api/v1/claims/`, `GET /api/v1/findings/`, `POST /api/v1/analysis/jobs`, and `GET /api/v1/analysis/jobs/{job_id}` explicitly return **HTTP 501 Not Implemented**.
 
 ## Local generation endpoint
 
@@ -316,33 +333,35 @@ This `/copilot/generate` endpoint performs plain prompt generation only. The mai
 
 ## Validation
 
-Run backend tests from `backend/`:
+Run backend mocked tests from `backend/`:
 
 ```powershell
-python -m pytest
+Set-Location backend
+.\.venv\Scripts\python.exe -m pytest
 ```
 
-Frontend TypeScript check and production build:
+Frontend unit tests, TypeScript check, and production build from the repository root:
 
 ```powershell
+npx tsx --test src/lib/copilotCitationState.test.ts src/lib/api.test.ts
 npm run lint
 npm run build
 ```
 
-See [docs/migration-audit.md](docs/migration-audit.md) for the pre-change baseline and verified migration status, [docs/architecture.md](docs/architecture.md) for current components, [docs/api-design.md](docs/api-design.md) for endpoint contracts, and [docs/database-schema.md](docs/database-schema.md) for the PostgreSQL schema and migration boundaries.
+Note that mocked pytest and Node `tsx` unit tests isolate retrieval/Ollama/fetch boundaries, whereas end-to-end verification requires running PostgreSQL (`pgvector`), Ollama (`qwen2.5:3b`), FastAPI, and Vite together.
+
+See [docs/migration-audit.md](docs/migration-audit.md) for the pre-change baseline, [docs/architecture.md](docs/architecture.md) for system architecture, [docs/api-design.md](docs/api-design.md) for endpoint contracts, [docs/database-schema.md](docs/database-schema.md) for PostgreSQL schema/migrations, and [docs/evaluation-methodology.md](docs/evaluation-methodology.md) for the evaluation plan.
 
 ---
 
-## Development priorities
+## Known limitations
 
-The next milestones are deliberately narrow:
-
-1. Verify one complete workflow: upload a text-based PDF, extract and chunk pages, index it, ask a question, retrieve evidence, generate an answer, and verify its citations against the source.
-2. Build a small evaluation set to measure retrieval relevance, citation accuracy, and abstention before tuning the pipeline.
-3. Separate the reusable document/retrieval engine from legal-specific workflows without duplicating ingestion or indexing.
-4. Test the shared engine with a second document domain, such as academic research papers, and identify only the domain-specific adaptations that are actually needed.
-
-OCR, multi-agent workflows, knowledge graphs, and distributed workers should remain out of scope until there is a demonstrated need.
+1. **Single shared API token:** Security relies on one shared `STASIS_API_TOKEN` (`X-Stasis-Api-Key`); user accounts, sessions, and role-based access control (RBAC) are not implemented.
+2. **No scanned-PDF OCR:** Only text-extractable PDFs are supported; image-only/scanned PDFs return HTTP `422`.
+3. **Unimplemented persistence (`HTTP 501`):** Stored claims (`/api/v1/claims/`), stored findings (`/api/v1/findings/`), and asynchronous job queues (`/api/v1/analysis/jobs`) return HTTP `501`.
+4. **Illustrative static preview modules:** Knowledge Graph, Multilingual/Benchmark tables, Temporal/Regulatory Change timeline tabs, and the initial Workflow Trace sample in the UI are static previews (labeled in-app) rather than live backend pipelines.
+5. **Local `qwen2.5:3b` model constraints:** CPU inference adds multi-second latency per query, and 3B model reasoning limits can occasionally miss subtle legal threshold comparisons or trigger fail-closed HTTP `502` validation rejections rather than passing unverified output.
+6. **Legal PDF corpus evaluation:** No standalone statutory legal PDF corpus has been evaluated live against PostgreSQL yet (the live instance currently holds only the academic test paper `attention-is-all-you-need.pdf`; legal chunking and temporal filtering are verified via mocked tests and JSON payload endpoints).
 
 ## Corpus and source-data caution
 

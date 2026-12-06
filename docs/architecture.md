@@ -80,12 +80,13 @@ Claim and finding persistence/list routes also return HTTP 501.
 ## Configuration and dependencies
 
 `backend/.env.example` documents PostgreSQL, local Ollama, model names, vector
-dimension, retrieval limits, upload limits, storage path, optional API token, and
-CORS origins. `backend/app/core/config.py` has no hardcoded database URL or
-cloud API keys. The root `.env.example` configures `VITE_STASIS_API_BASE_URL`
-and optional `VITE_STASIS_API_TOKEN`.
+dimension, retrieval limits, upload limits, storage path, API token, and
+CORS origins (including Vite dev `5173` and preview `4173` origins). `backend/app/core/config.py`
+anchors `.env` loading to `backend/.env`, wraps `DATABASE_URL` and `STASIS_API_TOKEN` in
+`SecretStr`, and has no hardcoded database URL or cloud API keys. The root `.env.example`
+configures `VITE_STASIS_API_BASE_URL` and optional `VITE_STASIS_API_TOKEN`.
 
-The current migration fixes vector width at 384, matching the example
+The current migrations fix vector width at 384, matching the example
 Sentence Transformer. A different embedding dimension requires a coordinated
 configuration change and database migration. Uploaded PDFs are stored on the
 local filesystem; extracted pages, metadata, chunk text and embeddings are
@@ -93,45 +94,32 @@ stored in PostgreSQL.
 
 ## Operational boundaries, limitations, and architectural gaps
 
-- `GET /health` checks process/configuration presence, not database readiness.
-- `GET /api/v1/health` probes PostgreSQL and the pgvector extension. Both health
-  endpoints remain public.
-- **API authentication:** when `STASIS_API_TOKEN` is configured (non-empty), all
+- `GET /health` returns a sanitized process liveness response without configuration flags.
+- `GET /api/v1/health` probes PostgreSQL connectivity and pgvector readiness without
+  disclosing PostgreSQL server version strings. Both health endpoints remain public.
+- **API authentication:** when `STASIS_API_TOKEN` is configured, all
   `/api/v1/*` business routers require `X-Stasis-Api-Key` checked via constant-time
-  `hmac.compare_digest` (`HTTP 401` on missing/invalid keys). Unconfigured local
-  development (`STASIS_API_TOKEN=""`) stays backward-compatible without auth
-  headers. Role-based access control (RBAC) and per-user accounts are not
-  implemented.
-- **Domain persistence gap:** `documents` (`DocumentModel`) does not store a
-  `domain` column yet (schema preserved without migrations). Domain selection is
-  request-scoped on `/documents/upload` and `/copilot/`, defaulting to `legal`.
-  Pre-Phase-C documents retain their originally extracted `section_reference`
-  values until re-ingested.
+  `hmac.compare_digest` (`HTTP 401` on missing/invalid keys). Outside local development
+  (`ENVIRONMENT` not in `development`/`dev`/`local`), `STASIS_API_TOKEN` is required
+  and OpenAPI/Swagger routes are disabled. Role-based access control (RBAC) and per-user
+  accounts are not implemented.
+- **Domain persistence & isolation:** Alembic migration `0002_domain_hnsw` adds a
+  persistent, indexed `domain` column (`legal` / `academic`, defaulting to `legal`) and
+  replaces IVFFlat with an HNSW cosine index (`m=16`, `ef_construction=64`). Domain
+  isolation is enforced across hybrid retrieval, Copilot, and scoped Agent Workflows.
 - **Domain applicability across capability routes:** `POST /api/v1/claims/extract`,
-  `POST /api/v1/policy-audit/`, `POST /api/v1/findings/compare`, and
-  `POST /api/v1/agent-workflow/` now run on local Ollama (`qwen2.5:3b`) via
-  `generate_json` in `llm_service.py`, while their prompts/schemas remain
-  legal-focused rather than driven by `DomainProfile`.
+  `POST /api/v1/policy-audit/`, and `POST /api/v1/findings/compare` remain legal-focused
+  structured tools, while `POST /api/v1/copilot/` and `POST /api/v1/agent-workflow/`
+  enforce `DomainProfile` and `documentIds` scoping.
 - **Unimplemented persistence endpoints (`HTTP 501`):** `GET /api/v1/claims/`,
   `GET /api/v1/findings/`, `POST /api/v1/analysis/jobs`, and
   `GET /api/v1/analysis/jobs/{job_id}` remain explicit 501 stubs (no background
   worker, job queue, or claim/finding tables).
-- **Local model performance & reliability:** live Q1–Q5 verification on CPU with
-  `qwen2.5:3b`, `all-MiniLM-L6-v2`, and `ms-marco-MiniLM-L-6-v2` established ~34s
-  cold first-request latency (dominated by ~19s cold embedding load + ~11.8s
-  generation) and ~9–14s warm latency (~8–11s Ollama generation, ~1–3.7s CPU
-  reranking, <45ms pgvector+FTS SQL). `PRELOAD_LOCAL_MODELS=true` is opt-in to
-  amortize startup load. Under strict fail-closed citation verification, the 3B
-  local model can still intermittently trigger `HTTP 502` on dense tables or
-  multi-passage index shifts rather than emitting unverified quotes.
-- **3B model reasoning boundaries across secondary capabilities:** with `qwen2.5:3b`,
-  claim extraction captures deadlines (`timeConstraint`) and verbatim quotes, though
-  complex sentences can still fold conditions/exceptions or misplace passive subjects;
-  multi-obligation policy auditing handles clear deadline conflicts well, yet can still
-  miss subtle coverage-threshold directions (e.g., higher vs. lower applicability cutoffs),
-  collide across unrelated clauses sharing identical durations, or trigger fail-closed
-  `HTTP 502` when the model paraphrases a `policyExcerpt`.
-- **Storage & ingestion boundaries:** text-based PDFs only (no OCR), local
-  filesystem PDF storage (no object store), and no document deletion endpoint.
+- **Local model performance & reliability:** live evaluation with `qwen2.5:3b`,
+  `all-MiniLM-L6-v2`, and `ms-marco-MiniLM-L-6-v2` meets fail-closed grounding rules;
+  larger local models improve multi-hop legal reasoning when hardware allows.
+- **Storage & ingestion boundaries:** text-based PDFs only (no OCR) and local
+  filesystem PDF storage (with safe document deletion via `DELETE /api/v1/documents/{document_id}`
+  and read-only reconciliation via `GET /api/v1/documents/storage/reconciliation`).
 - `data/sample_corpus.json` and preloaded UI state remain illustrative
   frontend content and are not retrieved backend evidence.
