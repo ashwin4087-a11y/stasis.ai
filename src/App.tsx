@@ -25,7 +25,6 @@ import {
   EditorialLandingView,
   type WorkspaceSectionId,
 } from './components/layout/EditorialLandingView';
-import { IntroExperience } from './components/intro/IntroExperience';
 
 const WorkspaceOverviewView = lazy(() =>
   import('./components/WorkspaceOverviewView').then((m) => ({
@@ -116,8 +115,6 @@ export default function App() {
   const [activeSection, setActiveSection] =
     useState<WorkspaceSectionId>('overview');
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState<boolean>(false);
-  const [introKey, setIntroKey] = useState<number>(0);
-  const [forceReplayIntro, setForceReplayIntro] = useState<boolean>(false);
 
   const [documents, setDocuments] =
     useState<LegalDocument[]>(INITIAL_DOCUMENTS);
@@ -352,28 +349,14 @@ export default function App() {
     );
   };
 
-  const handleReplayIntro = () => {
-    scrollToTop();
-    setForceReplayIntro(true);
-    setIntroKey((prev) => prev + 1);
-  };
-
   if (viewMode === 'landing') {
     return (
-      <>
-        <IntroExperience
-          key={introKey}
-          forcePlay={forceReplayIntro}
-          onComplete={() => setForceReplayIntro(false)}
-        />
-        <EditorialLandingView
-          onEnterWorkspace={handleEnterWorkspace}
-          documentCount={documents.length}
-          claimCount={claims.length}
-          findingCount={findings.length}
-          onReplayIntro={handleReplayIntro}
-        />
-      </>
+      <EditorialLandingView
+        onEnterWorkspace={handleEnterWorkspace}
+        documentCount={documents.length}
+        claimCount={claims.length}
+        findingCount={findings.length}
+      />
     );
   }
 

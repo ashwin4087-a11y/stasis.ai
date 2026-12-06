@@ -35,7 +35,6 @@ interface EditorialLandingViewProps {
   documentCount: number;
   claimCount: number;
   findingCount: number;
-  onReplayIntro?: () => void;
 }
 
 const TAGLINE_LINES: string[][] = [
@@ -97,7 +96,6 @@ const FAQ_ITEMS: { question: string; answer: string }[] = [
 
 export const EditorialLandingView: React.FC<EditorialLandingViewProps> = ({
   onEnterWorkspace,
-  onReplayIntro,
 }) => {
   const prefersReducedMotion = useReducedMotion();
   const { lenis } = useMotion();
@@ -1645,18 +1643,6 @@ export const EditorialLandingView: React.FC<EditorialLandingViewProps> = ({
               >
                 404 view
               </button>
-              {onReplayIntro && (
-                <>
-                  <span>·</span>
-                  <button
-                    type="button"
-                    onClick={onReplayIntro}
-                    className="hover:text-[var(--text-primary)] transition-colors duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer"
-                  >
-                    Replay brand opening
-                  </button>
-                </>
-              )}
             </div>
           </div>
         </div>
