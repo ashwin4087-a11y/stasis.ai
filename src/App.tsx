@@ -1,17 +1,13 @@
-import React, { Suspense, lazy, useEffect, useState, useRef } from 'react';
+import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { stasisApi, toLegalDocument } from './lib/api';
 import { pruneDeletedDocumentFromCollections } from './lib/copilotCitationState';
 import {
   INITIAL_DOCUMENTS,
   INITIAL_CLAIMS,
   INITIAL_FINDINGS,
-  INITIAL_GRAPH_NODES,
-  INITIAL_GRAPH_EDGES,
   INITIAL_REGULATORY_CHANGES,
   INITIAL_OBLIGATIONS,
   INITIAL_TEMPORAL_SNAPSHOTS,
-  INITIAL_MULTILINGUAL_ITEMS,
-  INITIAL_BENCHMARK_PAIRS,
 } from './data/indianLabourCorpus';
 import {
   LegalDocument,
@@ -41,11 +37,6 @@ const DocumentIntelligenceView = lazy(() =>
     default: m.DocumentIntelligenceView,
   }))
 );
-const KnowledgeGraphView = lazy(() =>
-  import('./components/KnowledgeGraphView').then((m) => ({
-    default: m.KnowledgeGraphView,
-  }))
-);
 const RegulatoryTemporalObligationsView = lazy(() =>
   import('./components/RegulatoryTemporalObligationsView').then((m) => ({
     default: m.RegulatoryTemporalObligationsView,
@@ -56,30 +47,21 @@ const CopilotAndAgentsView = lazy(() =>
     default: m.CopilotAndAgentsView,
   }))
 );
-const MultilingualAndBenchmarkView = lazy(() =>
-  import('./components/MultilingualAndBenchmarkView').then((m) => ({
-    default: m.MultilingualAndBenchmarkView,
-  }))
-);
 const ArchitectureBlueprintView = lazy(() =>
   import('./components/ArchitectureBlueprintView').then((m) => ({
     default: m.ArchitectureBlueprintView,
   }))
 );
-import { gsap, useGSAP } from './animations/gsap/gsapConfig';
 import { useMotion } from './providers/MotionProvider';
-import { MagneticButton } from './components/effects/ReactBitsEffects';
 import { BrandLogo } from './components/shared/BrandLogo';
 import {
   SquaresFour,
   FileText,
   Scales,
-  Warning,
   ChatCircleText,
-  Graph,
-  ClockCounterClockwise,
-  ChartBar,
-  HardDrives,
+  ShieldCheck,
+  FlowArrow,
+  Pulse,
   List,
   X,
   ArrowLeft,
@@ -180,25 +162,7 @@ export default function App() {
     };
   }, []);
 
-  const { prefersReducedMotion, scrollToTop } = useMotion();
-  const mainViewportRef = useRef<HTMLDivElement | null>(null);
-
-  useGSAP(
-    () => {
-      if (prefersReducedMotion || !mainViewportRef.current) return;
-      gsap.fromTo(
-        mainViewportRef.current,
-        { opacity: 0, y: 12 },
-        {
-          opacity: 1,
-          y: 0,
-          duration: 0.5,
-          clearProps: 'transform',
-        }
-      );
-    },
-    { dependencies: [activeSection, viewMode, prefersReducedMotion] }
-  );
+  const { scrollToTop } = useMotion();
 
   const handleEnterWorkspace = (targetSection?: WorkspaceSectionId) => {
     if (targetSection) {
@@ -349,13 +313,15 @@ export default function App() {
     );
   };
 
+  const uploadedDocumentCount = documents.filter(
+    (doc) => doc.type === 'Uploaded PDF'
+  ).length;
+
   if (viewMode === 'landing') {
     return (
       <EditorialLandingView
         onEnterWorkspace={handleEnterWorkspace}
-        documentCount={documents.length}
-        claimCount={claims.length}
-        findingCount={findings.length}
+        documentCount={uploadedDocumentCount}
       />
     );
   }
@@ -373,19 +339,30 @@ export default function App() {
     },
     {
       id: 'documents',
-      label: 'Document intelligence',
+      label: 'Documents',
       icon: FileText,
-      badgeCount: documents.length,
-    },
-    {
-      id: 'comparison',
-      label: 'Document comparison',
-      icon: Scales,
+      badgeCount: uploadedDocumentCount,
     },
     {
       id: 'research',
-      label: 'Research copilot',
+      label: 'Copilot',
       icon: ChatCircleText,
+    },
+    {
+      id: 'comparison',
+      label: 'Comparison',
+      icon: Scales,
+      badgeCount: findings.length,
+    },
+    {
+      id: 'temporal_compliance',
+      label: 'Policy Audit',
+      icon: ShieldCheck,
+    },
+    {
+      id: 'agents',
+      label: 'Agent Workflow',
+      icon: FlowArrow,
     },
   ];
 
@@ -396,30 +373,9 @@ export default function App() {
     badgeCount?: number;
   }[] = [
     {
-      id: 'findings',
-      label: 'Findings explorer',
-      icon: Warning,
-      badgeCount: findings.length,
-    },
-    {
-      id: 'graph',
-      label: 'Knowledge graph',
-      icon: Graph,
-    },
-    {
-      id: 'temporal_compliance',
-      label: 'Regulatory & temporal',
-      icon: ClockCounterClockwise,
-    },
-    {
-      id: 'multilingual_benchmark',
-      label: 'Benchmark & gazette OCR',
-      icon: ChartBar,
-    },
-    {
-      id: 'architecture',
-      label: 'Architecture baseline',
-      icon: HardDrives,
+      id: 'system',
+      label: 'System Status',
+      icon: Pulse,
     },
   ];
 
@@ -433,7 +389,8 @@ export default function App() {
     return found?.label || 'Workspace';
   };
 
-  const isCopilotViewport = activeSection === 'research';
+  const isCopilotViewport =
+    activeSection === 'research' || activeSection === 'agents';
 
   return (
     <div
@@ -448,6 +405,14 @@ export default function App() {
       >
         Skip to workspace content
       </a>
+
+      {mobileSidebarOpen && (
+        <div
+          onClick={() => setMobileSidebarOpen(false)}
+          aria-hidden="true"
+          className="fixed inset-0 z-30 bg-black/50 lg:hidden"
+        />
+      )}
 
       {/* Dashboard Sidebar (Deep Forest Navigation hierarchy with Sand Beige active indicator) */}
       <aside
@@ -468,11 +433,8 @@ export default function App() {
                   setViewMode('landing');
                   scrollToTop();
                 }}
-                ariaLabel="Return to STASIS.ai landing page"
+                ariaLabel="Return to STASIS.ai home"
               />
-              <div className="caption-4 font-mono text-[var(--text-secondary)]">
-                Evidence-grounded intelligence
-              </div>
             </div>
             <button
               type="button"
@@ -487,7 +449,7 @@ export default function App() {
           {/* Primary Navigation */}
           <div className="space-y-2">
             <div className="px-2 caption-4 font-mono text-[var(--text-metadata)]">
-              PRIMARY RESEARCH
+              WORKSPACE
             </div>
             <nav aria-label="Primary modules" className="space-y-1">
               {primaryNavItems.map((item) => {
@@ -535,7 +497,7 @@ export default function App() {
           {/* Secondary Navigation */}
           <div className="pt-4 border-t border-[var(--border-forest)] space-y-2">
             <div className="px-2 caption-4 font-mono text-[var(--text-metadata)]">
-              ADVANCED MODULES
+              SYSTEM
             </div>
             <nav aria-label="Advanced modules" className="space-y-1">
               {secondaryNavItems.map((item) => {
@@ -590,7 +552,7 @@ export default function App() {
             <div className="truncate text-[var(--text-primary)]">
               {activeCollection
                 ? `${activeCollection.name} (${activeCollection.domain})`
-                : `${documents.length} documents · ${collections.length} collections`}
+                : `${uploadedDocumentCount} indexed PDF${uploadedDocumentCount === 1 ? '' : 's'} · ${collections.length} collections`}
             </div>
           </div>
 
@@ -603,7 +565,7 @@ export default function App() {
             className="w-full py-2 px-3 button-xsm text-[var(--text-secondary)] bg-[var(--surface-forest)] hover:bg-[var(--surface-forest-elevated)] border border-[var(--border-forest)] rounded-lg active:scale-[0.98] transition-[transform,opacity,background-color] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] flex items-center justify-center gap-2 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--action-primary)]"
           >
             <ArrowLeft size={14} />
-            <span>Return to landing page</span>
+            <span>Home</span>
           </button>
         </div>
       </aside>
@@ -646,15 +608,15 @@ export default function App() {
 
             <div className="flex items-center gap-3 shrink-0">
               <span className="hidden md:inline-block caption-4 font-mono text-[var(--text-metadata)]">
-                {documents.length} docs · {collections.length} collections
+                {uploadedDocumentCount} indexed · {collections.length} collections
               </span>
-              <MagneticButton
+              <button
                 type="button"
                 onClick={() => handleSelectWorkspaceSection('research')}
                 className="button-xsm py-2 px-3 text-[var(--text-primary)] bg-[var(--action-primary)] hover:opacity-90 rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
               >
-                Open copilot
-              </MagneticButton>
+                Open Copilot
+              </button>
             </div>
           </header>
         )}
@@ -662,11 +624,10 @@ export default function App() {
         {/* Active Workspace Screen Viewport */}
         <main
           id="workspace-main-content"
-          ref={mainViewportRef}
           className={
             isCopilotViewport
               ? 'flex-1 min-h-0 flex flex-col overflow-hidden w-full'
-              : 'flex-1 max-w-[1320px] w-full mx-auto px-4 sm:px-6 py-8'
+              : 'flex-1 max-w-[1320px] w-full mx-auto px-4 sm:px-6 py-6'
           }
         >
           {backendLoadError && !isCopilotViewport && (
@@ -694,12 +655,10 @@ export default function App() {
             fallback={
               <div
                 role="status"
-                aria-label="Loading workspace module"
-                className="p-6 rounded-2xl bg-[var(--surface-card)] border border-[var(--border-card)] space-y-3 animate-pulse"
+                aria-label="Loading view"
+                className="p-5 rounded-xl bg-[var(--surface-card)] border border-[var(--border-card)] caption-2 text-[var(--text-secondary)]"
               >
-                <div className="h-5 w-48 rounded bg-[var(--surface-card-elevated)]" />
-                <div className="h-4 w-full max-w-xl rounded bg-[var(--surface-card-inset)]" />
-                <div className="h-32 w-full rounded-xl bg-[var(--surface-card-inset)]" />
+                Loading...
               </div>
             }
           >
@@ -710,7 +669,6 @@ export default function App() {
                 claims={claims}
                 findings={findings}
                 obligations={obligations}
-                regulatoryChanges={INITIAL_REGULATORY_CHANGES}
                 onNavigate={handleSelectWorkspaceSection}
               />
             )}
@@ -731,7 +689,7 @@ export default function App() {
               />
             )}
 
-            {activeSection === 'comparison' && (
+            {(activeSection === 'comparison' || activeSection === 'findings') && (
               <ComparisonViewer
                 documents={documents}
                 findings={findings}
@@ -740,20 +698,7 @@ export default function App() {
                 onAddFinding={handleAddFinding}
                 onAddDocument={handleAddDocument}
                 onUpdateFindingStatus={handleUpdateFindingStatus}
-                mode="comparison"
-              />
-            )}
-
-            {activeSection === 'findings' && (
-              <ComparisonViewer
-                documents={documents}
-                findings={findings}
-                selectedFindingId={selectedFindingId}
-                onSelectFindingId={setSelectedFindingId}
-                onAddFinding={handleAddFinding}
-                onAddDocument={handleAddDocument}
-                onUpdateFindingStatus={handleUpdateFindingStatus}
-                mode="findings"
+                mode={activeSection === 'findings' ? 'findings' : 'comparison'}
                 onOpenInComparison={(findingId) => {
                   setSelectedFindingId(findingId);
                   handleSelectWorkspaceSection('comparison');
@@ -761,20 +706,15 @@ export default function App() {
               />
             )}
 
-            {activeSection === 'research' && (
+            {(activeSection === 'research' || activeSection === 'agents') && (
               <CopilotAndAgentsView
+                key={activeSection}
+                initialMode={activeSection === 'agents' ? 'agents' : 'copilot'}
                 documents={documents}
                 collections={collections}
                 activeCollectionId={activeCollectionId}
                 onSelectCollection={setActiveCollectionId}
                 onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
-              />
-            )}
-
-            {activeSection === 'graph' && (
-              <KnowledgeGraphView
-                nodes={INITIAL_GRAPH_NODES}
-                edges={INITIAL_GRAPH_EDGES}
               />
             )}
 
@@ -787,14 +727,7 @@ export default function App() {
               />
             )}
 
-            {activeSection === 'multilingual_benchmark' && (
-              <MultilingualAndBenchmarkView
-                multilingualItems={INITIAL_MULTILINGUAL_ITEMS}
-                benchmarkPairs={INITIAL_BENCHMARK_PAIRS}
-              />
-            )}
-
-            {activeSection === 'architecture' && <ArchitectureBlueprintView />}
+            {activeSection === 'system' && <ArchitectureBlueprintView />}
           </Suspense>
         </main>
 
@@ -810,12 +743,10 @@ export default function App() {
                     scrollToTop();
                   }}
                 />
-                <span>
-                  Evidence-grounded research intelligence workspace
-                </span>
+                <span>STASIS.ai Workspace</span>
               </div>
               <div className="text-[var(--text-muted)]">
-                Verification notice: STASIS identifies potential inconsistencies with page cited evidence; it does not determine legal validity or replace professional legal counsel.
+                Evidence-grounded research output; verify against original source documents.
               </div>
             </div>
           </footer>

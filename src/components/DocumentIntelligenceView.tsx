@@ -14,7 +14,6 @@ import {
   ArrowRight,
   Trash,
 } from '@phosphor-icons/react';
-import { DecryptedText } from './effects/ReactBitsEffects';
 import { WorkspaceEmptyState } from './shared/WorkspaceStates';
 import { stasisApi, toLegalDocument } from '../lib/api';
 
@@ -58,6 +57,7 @@ export const DocumentIntelligenceView: React.FC<
     documents[0]?.id || 'DOC-001'
   );
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [domainFilter, setDomainFilter] = useState<'all' | ResearchDomain>('all');
   const [extractText, setExtractText] = useState<string>(
     'Every employer of an industrial establishment in which two hundred and fifty or more workers are ordinarily employed shall constitute a Safety Committee within 60 days of notification, provided that mines regulated under the Mines Act shall be exempt.'
   );
@@ -111,6 +111,8 @@ export const DocumentIntelligenceView: React.FC<
     documents.find((d) => d.id === selectedDocId) || documents[0];
 
   const filteredDocuments = documents.filter((d) => {
+    const docDomain: ResearchDomain = d.domain || 'legal';
+    if (domainFilter !== 'all' && docDomain !== domainFilter) return false;
     if (!searchQuery.trim()) return true;
     const q = searchQuery.toLowerCase();
     return (
@@ -350,37 +352,59 @@ export const DocumentIntelligenceView: React.FC<
   ];
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
       {/* Header */}
-      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 pb-6 border-b border-[var(--border-subtle)]">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-[var(--border-subtle)]">
         <div>
-          <div className="caption-3 font-mono text-[var(--text-metadata)] mb-1">
-            DOCUMENT INTELLIGENCE · INDEXING & COLLECTIONS
-          </div>
           <h1 className="heading-4 text-[var(--text-primary)]">
-            Document repository, collections, and claim extraction.
+            Documents &amp; Collections
           </h1>
+          <p className="body-6 text-[var(--text-secondary)] mt-0.5">
+            Upload PDFs, filter by domain, inspect passages, and organise collections.
+          </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="relative w-full sm:w-72">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="relative w-full sm:w-64">
             <MagnifyingGlass
               size={16}
               className="text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2"
             />
             <input
+              id="doc-search-input"
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search section or instrument (Rule 51)..."
+              placeholder="Search documents or sections..."
               aria-label="Search legal instruments and provisions"
-              className="w-full pl-9 pr-3 py-2 body-6 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-lg text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--action-primary)]"
+              className="w-full pl-9 pr-3 py-1.5 body-6 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-lg text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--action-primary)]"
             />
           </div>
 
-          <label className="flex items-center gap-2 caption-3 font-mono text-[var(--text-secondary)] bg-[var(--surface-card)] border border-[var(--border-card)] rounded-lg px-2.5 py-1.5">
-            <span>Domain:</span>
+          <select
+            id="doc-domain-filter"
+            value={domainFilter}
+            onChange={(event) =>
+              setDomainFilter(event.target.value as 'all' | ResearchDomain)
+            }
+            aria-label="Filter documents by domain"
+            className="py-1.5 px-2.5 caption-3 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-lg text-[var(--text-primary)] cursor-pointer"
+          >
+            <option value="all" className="bg-[var(--surface-card)]">
+              All domains
+            </option>
+            <option value="legal" className="bg-[var(--surface-card)]">
+              Legal
+            </option>
+            <option value="academic" className="bg-[var(--surface-card)]">
+              Academic
+            </option>
+          </select>
+
+          <label className="flex items-center gap-1.5 caption-3 text-[var(--text-secondary)] bg-[var(--surface-card)] border border-[var(--border-card)] rounded-lg px-2.5 py-1.5">
+            <span>Upload domain:</span>
             <select
+              id="doc-upload-domain"
               value={uploadDomain}
               onChange={(event) =>
                 setUploadDomain(event.target.value as ResearchDomain)
@@ -398,10 +422,10 @@ export const DocumentIntelligenceView: React.FC<
           </label>
 
           <label
-            className="button-sm py-2 px-3 text-[var(--text-primary)] bg-[var(--surface-card)] hover:bg-[var(--surface-card-elevated)] border border-[var(--border-card)] rounded-lg active:scale-[0.98] transition-[transform,opacity,background-color] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--action-primary)]"
+            className="button-xsm py-2 px-3 text-[var(--text-primary)] bg-[var(--action-primary)] hover:opacity-90 rounded-lg flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
           >
-            <UploadSimple size={16} />
-            <span>{isUploading ? 'Uploading PDF...' : 'Upload PDF'}</span>
+            <UploadSimple size={15} />
+            <span>{isUploading ? 'Uploading...' : 'Upload PDF'}</span>
             <input
               type="file"
               accept=".pdf,application/pdf"
@@ -415,36 +439,43 @@ export const DocumentIntelligenceView: React.FC<
             type="button"
             onClick={handleReloadIndexedDocuments}
             disabled={isLoadingStoredDocuments}
-            className="button-xsm py-2 px-3 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-lg text-[var(--text-secondary)] disabled:opacity-50"
+            className="button-xsm py-2 px-3 bg-[var(--surface-card)] hover:bg-[var(--surface-card-elevated)] border border-[var(--border-card)] rounded-lg text-[var(--text-secondary)] disabled:opacity-50 cursor-pointer"
           >
-            {isLoadingStoredDocuments ? 'Loading...' : 'Reload indexed list'}
+            {isLoadingStoredDocuments ? 'Loading...' : 'Reload'}
           </button>
         </div>
       </div>
 
-      <details className="p-4 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-xl">
-        <summary className="caption-2 text-[var(--text-secondary)] cursor-pointer">
-          Optional document-level metadata (not inferred from the PDF)
+      <details className="px-4 py-3 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-xl">
+        <summary className="caption-3 text-[var(--text-secondary)] cursor-pointer">
+          Upload metadata (optional)
         </summary>
-        <div className="grid grid-cols-1 md:grid-cols-5 gap-3 mt-4">
-          <input
-            value={uploadJurisdiction}
-            onChange={(event) => setUploadJurisdiction(event.target.value)}
-            placeholder="Jurisdiction"
-            aria-label="Document jurisdiction"
-            className="p-2 body-6 bg-[var(--surface-card-inset)] border border-[var(--border-subtle)] rounded-lg"
-          />
+        <div className="grid grid-cols-1 md:grid-cols-5 gap-3 mt-4 items-end">
+          <label className="space-y-1">
+            <span className="block caption-4 text-[var(--text-muted)]">
+              Jurisdiction
+            </span>
+            <input
+              id="upload-jurisdiction"
+              value={uploadJurisdiction}
+              onChange={(event) => setUploadJurisdiction(event.target.value)}
+              placeholder="e.g. Central"
+              aria-label="Document jurisdiction"
+              className="w-full p-2 body-6 bg-[var(--surface-card-inset)] border border-[var(--border-subtle)] rounded-lg text-[var(--text-primary)]"
+            />
+          </label>
           {uploadDateFields.map(({ label, value, onChange }) => (
             <label key={label} className="space-y-1">
-              <span className="caption-4 text-[var(--text-muted)]">
+              <span className="block caption-4 text-[var(--text-muted)]">
                 {label}
               </span>
               <input
+                id={`upload-${label.toLowerCase().replace(/\s+/g, '-')}`}
                 type="date"
                 value={value}
                 onChange={(event) => onChange(event.target.value)}
                 aria-label={label}
-                className="w-full p-2 body-6 bg-[var(--surface-card-inset)] border border-[var(--border-subtle)] rounded-lg"
+                className="w-full p-2 body-6 bg-[var(--surface-card-inset)] border border-[var(--border-subtle)] rounded-lg text-[var(--text-primary)]"
               />
             </label>
           ))}
@@ -482,80 +513,141 @@ export const DocumentIntelligenceView: React.FC<
 
       {filteredDocuments.length === 0 ? (
         <WorkspaceEmptyState
-          title={`No documents matched "${searchQuery}"`}
-          description="Try searching by document ID, jurisdiction, or section reference."
-          actionLabel="Clear search filter"
-          onAction={() => setSearchQuery('')}
+          title="No matching documents"
+          description="Try another search term or switch the domain filter."
+          actionLabel="Reset filters"
+          onAction={() => {
+            setSearchQuery('');
+            setDomainFilter('all');
+          }}
         />
       ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-              <div className="lg:col-span-7 overflow-x-auto bg-[var(--surface-card)] border border-[var(--border-card)] rounded-2xl">
-                <table className="w-full text-left border-collapse">
-                  <thead>
-                    <tr className="border-b border-[var(--border-subtle)] bg-[var(--surface-card-inset)] caption-3 font-mono text-[var(--text-metadata)]">
-                      <th className="py-3 px-4">ID · Type</th>
-                      <th className="py-3 px-4">Instrument title & version</th>
-                      <th className="py-3 px-4">Jurisdiction</th>
-                      <th className="py-3 px-4">Published vs commenced</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[var(--border-subtle)] caption-2">
-                    {filteredDocuments.map((doc) => {
-                      const isSelected = doc.id === selectedDoc?.id;
-                      return (
-                        <tr
-                          key={doc.id}
-                          onClick={() => handleSelectDocument(doc)}
-                          className={`cursor-pointer transition-colors duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-                            isSelected
-                              ? 'bg-[var(--surface-card-elevated)]'
-                              : 'hover:bg-[var(--surface-card-inset)]'
-                          }`}
-                        >
-                          <td className="py-3 px-4 font-mono whitespace-nowrap">
-                            <span className="text-[var(--text-secondary)] font-semibold">
-                              {doc.id}
-                            </span>
-                            <span className="text-[var(--text-muted)] mx-1">·</span>
-                            <span className="text-[var(--text-primary)]">{doc.type}</span>
-                          </td>
-                          <td className="py-3 px-4 text-[var(--text-primary)]">
-                            <div className="title-4">{doc.title}</div>
-                            <div className="caption-4 font-mono text-[var(--text-secondary)] mt-0.5">
-                              Version: {doc.version} · {doc.pageCount} pp ·{' '}
-                              {doc.ocrMethod}
-                            </div>
-                          </td>
-                          <td className="py-3 px-4 font-mono text-[var(--text-secondary)] whitespace-nowrap">
-                            {doc.jurisdiction}
-                          </td>
-                          <td className="py-3 px-4 font-mono caption-4 text-[var(--text-secondary)]">
-                            <div>Pub: {doc.publicationDate}</div>
-                            <div className="text-[var(--text-metadata)]">
-                              Comm: {doc.commencementDate}
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+              <div className="lg:col-span-7 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-xl overflow-hidden">
+                {/* Mobile Card List */}
+                <div className="md:hidden divide-y divide-[var(--border-subtle)]">
+                  {filteredDocuments.map((doc) => {
+                    const isSelected = doc.id === selectedDoc?.id;
+                    return (
+                      <button
+                        key={doc.id}
+                        type="button"
+                        onClick={() => handleSelectDocument(doc)}
+                        className={`w-full text-left p-4 space-y-1.5 transition-colors cursor-pointer ${
+                          isSelected
+                            ? 'bg-[var(--surface-card-elevated)]'
+                            : 'hover:bg-[var(--surface-card-inset)]'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2 caption-4 font-mono">
+                          <span
+                            className={
+                              doc.type === 'Uploaded PDF'
+                                ? 'text-[var(--action-primary)]'
+                                : 'text-[var(--text-muted)]'
+                            }
+                          >
+                            {doc.type === 'Uploaded PDF'
+                              ? `Indexed (${doc.domain || 'legal'})`
+                              : `Sample (${doc.type})`}
+                          </span>
+                          <span className="text-[var(--text-muted)]">
+                            {doc.pageCount} pp
+                          </span>
+                        </div>
+                        <div className="title-4 text-[var(--text-primary)]">
+                          {doc.title}
+                        </div>
+                        <div className="caption-4 font-mono text-[var(--text-secondary)] flex flex-wrap gap-x-3 gap-y-0.5">
+                          <span>{doc.jurisdiction || '—'}</span>
+                          <span>Pub: {doc.publicationDate || '—'}</span>
+                          <span>Comm: {doc.commencementDate || '—'}</span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Desktop Table */}
+                <div className="hidden md:block overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="border-b border-[var(--border-subtle)] bg-[var(--surface-card-inset)] caption-4 font-mono text-[var(--text-metadata)]">
+                        <th className="py-3 px-4 whitespace-nowrap">Source</th>
+                        <th className="py-3 px-4">Document title</th>
+                        <th className="py-3 px-4 whitespace-nowrap">Jurisdiction</th>
+                        <th className="py-3 px-4 whitespace-nowrap">Dates</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[var(--border-subtle)] caption-2">
+                      {filteredDocuments.map((doc) => {
+                        const isSelected = doc.id === selectedDoc?.id;
+                        return (
+                          <tr
+                            key={doc.id}
+                            onClick={() => handleSelectDocument(doc)}
+                            className={`cursor-pointer transition-colors ${
+                              isSelected
+                                ? 'bg-[var(--surface-card-elevated)]'
+                                : 'hover:bg-[var(--surface-card-inset)]'
+                            }`}
+                          >
+                            <td className="py-3 px-4 font-mono whitespace-nowrap align-top">
+                              <div
+                                className={
+                                  doc.type === 'Uploaded PDF'
+                                    ? 'text-[var(--text-primary)]'
+                                    : 'text-[var(--text-muted)]'
+                                }
+                              >
+                                {doc.type === 'Uploaded PDF'
+                                  ? `Indexed (${doc.domain || 'legal'})`
+                                  : `Sample (${doc.type})`}
+                              </div>
+                              <div className="caption-4 text-[var(--text-muted)]">
+                                {doc.id.slice(0, 8)}
+                              </div>
+                            </td>
+                            <td className="py-3 px-4 text-[var(--text-primary)] align-top">
+                              <div className="title-4">{doc.title}</div>
+                              <div className="caption-4 font-mono text-[var(--text-secondary)] mt-0.5">
+                                {doc.version} · {doc.pageCount} pp
+                              </div>
+                            </td>
+                            <td className="py-3 px-4 font-mono caption-4 text-[var(--text-secondary)] whitespace-nowrap align-top">
+                              {doc.jurisdiction || '—'}
+                            </td>
+                            <td className="py-3 px-4 font-mono caption-4 text-[var(--text-secondary)] whitespace-nowrap align-top">
+                              <div>Pub: {doc.publicationDate || '—'}</div>
+                              <div className="text-[var(--text-metadata)]">
+                                Comm: {doc.commencementDate || '—'}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
               </div>
 
-              {/* Section-Aware Chunking & Proviso Inspector */}
+              {/* Passage Inspector */}
               {selectedDoc && (
-                <div className="lg:col-span-5 p-6 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-3xl space-y-4">
-                  <div className="pb-4 border-b border-[var(--border-subtle)]">
-                    <div className="caption-3 font-mono text-[var(--action-primary)]">
-                      <DecryptedText
-                        text={`${selectedDoc.id} · ${selectedDoc.version} · ${selectedDoc.checksum.slice(
-                          0,
-                          18
-                        )}…`}
-                      />
+                <div className="lg:col-span-5 p-5 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-xl space-y-4">
+                  <div className="pb-3 border-b border-[var(--border-subtle)]">
+                    <div className="caption-4 font-mono text-[var(--text-metadata)] flex flex-wrap items-center gap-1.5 break-all">
+                      <span>{selectedDoc.id.slice(0, 8)}</span>
+                      <span>·</span>
+                      <span>
+                        {selectedDoc.type === 'Uploaded PDF'
+                          ? 'Indexed PDF'
+                          : 'Illustrative sample'}
+                      </span>
+                      <span>·</span>
+                      <span className="capitalize">{selectedDoc.domain || 'legal'}</span>
                     </div>
                     <div className="flex items-start justify-between gap-2">
-                      <h2 className="title-1 text-[var(--text-primary)] mt-1">
+                      <h2 className="title-2 text-[var(--text-primary)] mt-1">
                         {selectedDoc.title}
                       </h2>
                       {selectedDoc.type === 'Uploaded PDF' && onDeleteDocument && (
@@ -570,34 +662,34 @@ export const DocumentIntelligenceView: React.FC<
                           <span>
                             {deletingDocId === selectedDoc.id
                               ? 'Deleting...'
-                              : 'Delete PDF'}
+                              : 'Delete'}
                           </span>
                         </button>
                       )}
                     </div>
-                    <div className="caption-3 font-mono text-[var(--text-metadata)] mt-1">
-                      Valid period (daterange): {selectedDoc.effectivePeriod}
+                    <div className="caption-4 font-mono text-[var(--text-secondary)] mt-1">
+                      Effective: {selectedDoc.effectivePeriod || '—'}
                     </div>
                   </div>
 
                   <div className="space-y-3">
                     <div className="title-4 text-[var(--text-secondary)]">
-                      Section aware extracted provisions (provisos and
-                      explanations attached)
+                      Extracted passages ({selectedDoc.provisions.length})
                     </div>
                     {isLoadingSelectedChunks ? (
                       <div
                         role="status"
-                        className="p-4 bg-[var(--surface-card-inset)] border border-[var(--border-subtle)] rounded-lg caption-2 font-mono text-[var(--text-muted)] animate-pulse"
+                        className="p-3 bg-[var(--surface-card-inset)] border border-[var(--border-subtle)] rounded-lg caption-2 text-[var(--text-muted)]"
                       >
-                        Loading persisted chunks from backend...
+                        Loading stored passages...
                       </div>
                     ) : selectedDoc.provisions.length === 0 ? (
                       <div className="p-4 bg-[var(--surface-card-inset)] border border-[var(--border-subtle)] rounded-lg caption-2 text-[var(--text-secondary)]">
                         No extracted passages loaded yet for this document.
                       </div>
                     ) : (
-                      selectedDoc.provisions.map((prov) => (
+                      <div className="max-h-[520px] overflow-y-auto pr-1 space-y-3">
+                        {selectedDoc.provisions.map((prov) => (
                         <div
                           key={prov.id}
                           className="p-4 bg-[var(--surface-card-inset)] border border-[var(--border-subtle)] rounded-lg space-y-2"
@@ -627,7 +719,8 @@ export const DocumentIntelligenceView: React.FC<
                             </div>
                           )}
                         </div>
-                      ))
+                        ))}
+                      </div>
                     )}
                   </div>
                 </div>
@@ -635,20 +728,15 @@ export const DocumentIntelligenceView: React.FC<
             </div>
           )}
 
-          {/* Research Collections Manager (persisted in localStorage, scoped via backend document IDs) */}
-          <div className="p-6 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-3xl space-y-5">
+          {/* Collections Manager */}
+          <div className="p-5 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-xl space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-[var(--border-subtle)]">
-              <div>
-                <div className="caption-3 font-mono text-[var(--action-primary)]">
-                  RESEARCH COLLECTIONS · BACKEND DOCUMENT SCOPING
-                </div>
-                <h2 className="title-1 text-[var(--text-primary)] mt-1">
-                  Organize indexed PDFs into domain-specific research collections
-                </h2>
-              </div>
-              <span className="caption-3 font-mono text-[var(--text-metadata)]">
-                {collections.length} Collection{collections.length === 1 ? '' : 's'} ·{' '}
-                {uploadedDocuments.length} Indexed PDF
+              <h2 className="title-3 text-[var(--text-primary)]">
+                Collections
+              </h2>
+              <span className="caption-4 font-mono text-[var(--text-metadata)]">
+                {collections.length} collection{collections.length === 1 ? '' : 's'} ·{' '}
+                {uploadedDocuments.length} indexed PDF
                 {uploadedDocuments.length === 1 ? '' : 's'}
               </span>
             </div>
@@ -817,21 +905,15 @@ export const DocumentIntelligenceView: React.FC<
             </div>
           </div>
 
-          {/* Live AI Structured Claim Extractor & Extracted Claims Registry */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 pt-6 border-t border-[var(--border-subtle)]">
-            {/* Live Extraction Input Form */}
+          {/* Structured Claim Extractor */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 pt-4 border-t border-[var(--border-subtle)]">
             <form
               onSubmit={handleRunLiveExtraction}
-              className="lg:col-span-5 p-6 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-3xl space-y-4"
+              className="lg:col-span-5 p-5 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-xl space-y-3"
             >
-              <div>
-                <div className="caption-3 font-mono text-[var(--action-primary)]">
-                  LIVE CLAIM EXTRACTOR + VERBATIM SOURCE SAFEGUARD
-                </div>
-                <h2 className="title-1 text-[var(--text-primary)] mt-1">
-                  Extract structured obligation or claim from provision
-                </h2>
-              </div>
+              <h2 className="title-3 text-[var(--text-primary)]">
+                Extract claim
+              </h2>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
@@ -917,10 +999,9 @@ export const DocumentIntelligenceView: React.FC<
               {isExtracting && (
                 <div
                   role="status"
-                  className="p-3 bg-[var(--surface-card-inset)] border border-[var(--border-subtle)] rounded-lg space-y-2 animate-pulse"
+                  className="p-3 bg-[var(--surface-card-inset)] border border-[var(--border-subtle)] rounded-lg caption-2 text-[var(--text-secondary)]"
                 >
-                  <div className="h-3 w-48 bg-[var(--surface-card-elevated)] rounded-sm" />
-                  <div className="h-3 w-64 bg-[var(--border-card)] rounded-sm" />
+                  Extracting claim...
                 </div>
               )}
 
@@ -950,43 +1031,34 @@ export const DocumentIntelligenceView: React.FC<
               <button
                 type="submit"
                 disabled={isExtracting}
-                className="w-full button-sm py-2 px-3 text-[var(--text-primary)] bg-[var(--action-primary)] hover:opacity-90 disabled:opacity-50 rounded-lg active:scale-[0.98] transition-[transform,opacity] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer"
+                className="w-full button-sm py-2 px-3 text-[var(--text-primary)] bg-[var(--action-primary)] hover:opacity-90 disabled:opacity-50 rounded-lg cursor-pointer"
               >
-                {isExtracting
-                  ? 'Extracting and verifying verbatim provenance...'
-                  : 'Extract structured legal claim'}
+                {isExtracting ? 'Extracting...' : 'Extract claim'}
               </button>
             </form>
 
-            {/* Extracted Claims List with Full 5-Part Provenance */}
+            {/* Extracted Claims List */}
             <div className="lg:col-span-7 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="title-2 text-[var(--text-primary)]">
-                  Validated structured legal claims ({claims.length})
+                <h2 className="title-3 text-[var(--text-primary)]">
+                  Extracted claims ({claims.length})
                 </h2>
-                <span className="caption-4 font-mono text-[var(--text-metadata)]">
-                  Provenance enforced: document · version · section · page ·
-                  source text
-                </span>
               </div>
 
               <div
-                data-lenis-prevent
                 className="space-y-3 max-h-[460px] overflow-y-auto pr-1"
               >
                 {claims.map((claim) => (
                   <div
                     key={claim.id}
-                    className="p-4 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-2xl space-y-3"
+                    className="p-4 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-xl space-y-3"
                   >
-                    <div className="flex flex-wrap items-center justify-between gap-2 caption-3 font-mono">
+                    <div className="flex flex-wrap items-center justify-between gap-2 caption-4 font-mono">
                       <span className="text-[var(--text-metadata)]">
-                        {claim.id} · Modality: {claim.modality.toUpperCase()}
+                        {claim.id} · {claim.source.documentId === 'USER-SUPPLIED' ? 'Extracted (session)' : 'Illustrative sample'} · {claim.modality.toUpperCase()}
                       </span>
                       <span className="text-[var(--text-secondary)]">
-                        {claim.source.documentId} · {claim.source.documentTitle}{' '}
-                        · {claim.source.version} · {claim.source.section} · Page{' '}
-                        {claim.source.page}
+                        {claim.source.documentTitle} · {claim.source.section} · p.{claim.source.page}
                       </span>
                     </div>
 

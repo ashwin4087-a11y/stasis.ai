@@ -76,32 +76,32 @@
 
 /* B1 Named Text Style Tokens (Geist only, zero italics, max weight 600) */
 .heading-1 {
-  font-size: 3.75rem;
-  line-height: 1;
+  font-size: 2.5rem;
+  line-height: 1.1;
   font-weight: 600;
   font-style: normal;
   text-wrap: balance;
 }
 
 .heading-2 {
-  font-size: 3rem;
-  line-height: 1;
+  font-size: 2rem;
+  line-height: 1.15;
   font-weight: 600;
   font-style: normal;
   text-wrap: balance;
 }
 
 .heading-3 {
-  font-size: 2.25rem;
-  line-height: 2.5rem;
+  font-size: 1.5rem;
+  line-height: 2rem;
   font-weight: 600;
   font-style: normal;
   text-wrap: balance;
 }
 
 .heading-4 {
-  font-size: 1.875rem;
-  line-height: 2.25rem;
+  font-size: 1.375rem;
+  line-height: 1.75rem;
   font-weight: 600;
   font-style: normal;
   text-wrap: balance;
@@ -267,12 +267,4 @@
   line-height: 1rem;
   font-weight: 400;
   font-style: normal;
-}
-
-/* B5 Hero Text-Only Gradient Rule (Left to right Soft Ivory #F6F2E9 to Warm Sand #D9C9AC) */
-.hero-heading-gradient-dark {
-  background: linear-gradient(90deg, #F6F2E9 0%, #D9C9AC 100%);
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-  background-clip: text;
 }

@@ -35,7 +35,7 @@ export const RegulatoryTemporalObligationsView: React.FC<
 }) => {
   const [activeSubTab, setActiveSubTab] = useState<
     'temporal' | 'changes' | 'obligations'
-  >('temporal');
+  >('obligations');
   const [pointInTimeDate, setPointInTimeDate] = useState<string>('2025-07-01');
   const [selectedSnapshotKey, setSelectedSnapshotKey] = useState<string>(
     temporalSnapshots[0]?.provisionKey || 'CW-RULE-51-1'
@@ -97,76 +97,65 @@ export const RegulatoryTemporalObligationsView: React.FC<
 
   return (
     <div className="space-y-6">
-      {/* Sub-navigation for Capabilities 06, 03, and 05 */}
-      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 pb-6 border-b border-[var(--border-subtle)]">
+      {/* Header & Sub-navigation */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-[var(--border-subtle)]">
         <div>
-          <div className="caption-3 font-mono text-[var(--text-metadata)] mb-1">
-            CAPABILITIES 03, 05 & 06 · TEMPORAL LEGAL REASONING, REGULATORY
-            CHANGE & OBLIGATION INTELLIGENCE
-          </div>
           <h1 className="heading-4 text-[var(--text-primary)]">
-            Temporal point in time engine, regulatory diffs and compliance
-            matrix.
+            Policy Audit &amp; Obligations
           </h1>
+          <p className="body-6 text-[var(--text-secondary)] mt-0.5">
+            Check internal policies against statutory obligations and inspect sample timelines.
+          </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1 p-1 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-xl">
-          <button
-            type="button"
-            onClick={() => setActiveSubTab('temporal')}
-            className={`button-xsm py-2 px-3 rounded-lg active:scale-[0.98] transition-[transform,opacity,background-color] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--action-primary)] ${
-              activeSubTab === 'temporal'
-                ? 'bg-[var(--surface-card-elevated)] text-[var(--text-primary)] border border-[var(--border-sand)]/30'
-                : 'text-[var(--text-secondary)] hover:bg-[var(--surface-card-inset)]'
-            }`}
-          >
-            06. Temporal legal reasoning
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveSubTab('changes')}
-            className={`button-xsm py-2 px-3 rounded-lg active:scale-[0.98] transition-[transform,opacity,background-color] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--action-primary)] ${
-              activeSubTab === 'changes'
-                ? 'bg-[var(--surface-card-elevated)] text-[var(--text-primary)] border border-[var(--border-sand)]/30'
-                : 'text-[var(--text-secondary)] hover:bg-[var(--surface-card-inset)]'
-            }`}
-          >
-            03. Regulatory change intelligence
-          </button>
+        <div className="flex flex-wrap items-center gap-1 p-1 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-lg">
           <button
             type="button"
             onClick={() => setActiveSubTab('obligations')}
-            className={`button-xsm py-2 px-3 rounded-lg active:scale-[0.98] transition-[transform,opacity,background-color] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--action-primary)] ${
+            className={`button-xsm py-1.5 px-3 rounded-md whitespace-nowrap shrink-0 cursor-pointer ${
               activeSubTab === 'obligations'
                 ? 'bg-[var(--surface-card-elevated)] text-[var(--text-primary)] border border-[var(--border-sand)]/30'
                 : 'text-[var(--text-secondary)] hover:bg-[var(--surface-card-inset)]'
             }`}
           >
-            05. Obligation & policy audit
+            Policy Audit
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveSubTab('temporal')}
+            className={`button-xsm py-1.5 px-3 rounded-md whitespace-nowrap shrink-0 cursor-pointer ${
+              activeSubTab === 'temporal'
+                ? 'bg-[var(--surface-card-elevated)] text-[var(--text-primary)] border border-[var(--border-sand)]/30'
+                : 'text-[var(--text-secondary)] hover:bg-[var(--surface-card-inset)]'
+            }`}
+          >
+            Temporal Lookup (Sample)
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveSubTab('changes')}
+            className={`button-xsm py-1.5 px-3 rounded-md whitespace-nowrap shrink-0 cursor-pointer ${
+              activeSubTab === 'changes'
+                ? 'bg-[var(--surface-card-elevated)] text-[var(--text-primary)] border border-[var(--border-sand)]/30'
+                : 'text-[var(--text-secondary)] hover:bg-[var(--surface-card-inset)]'
+            }`}
+          >
+            Regulatory Changes (Sample)
           </button>
         </div>
-      </div>
-
-      <div className="p-4 rounded-2xl bg-[var(--surface-card)] border border-[var(--border-card)] caption-2 text-[var(--text-secondary)]">
-        <strong className="font-mono text-[var(--text-primary)]">
-          MODULE STATUS:
-        </strong>{' '}
-        The <em>05. Obligation &amp; policy audit</em> tab executes live against{' '}
-        <code className="font-mono">POST /api/v1/policy-audit/</code>. The{' '}
-        <em>06. Temporal legal reasoning</em> and <em>03. Regulatory change intelligence</em> tabs display illustrative static corpus timelines.
       </div>
 
       {/* TAB 1: 06. TEMPORAL LEGAL REASONING */}
           {activeSubTab === 'temporal' && (
             <div className="space-y-6">
-              <div className="p-6 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-3xl space-y-4">
+              <div className="p-5 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-xl space-y-4">
                 <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
                   <div>
-                    <div className="caption-3 font-mono text-[var(--action-primary)]">
-                      CORE DIFFERENTIATOR · PUBLICATION DATE ≠ COMMENCEMENT DATE
+                    <div className="caption-4 font-mono text-[var(--text-metadata)] mb-1">
+                      ILLUSTRATIVE SAMPLE TIMELINE · STATIC DATASET
                     </div>
-                    <h2 className="title-1 text-[var(--text-primary)] mt-1">
-                      Reconstruct operative legal position as of date D
+                    <h2 className="title-2 text-[var(--text-primary)]">
+                      Operative provision as of date D
                     </h2>
                   </div>
 
@@ -227,7 +216,7 @@ export const RegulatoryTemporalObligationsView: React.FC<
               </div>
 
               {/* Governing Provision Result Box on Date D */}
-              <div className="p-6 bg-[var(--surface-card)] border border-[var(--border-forest)] rounded-3xl space-y-4">
+              <div className="p-5 bg-[var(--surface-card)] border border-[var(--border-forest)] rounded-xl space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="caption-3 font-mono text-[var(--text-secondary)]">
                     OPERATIVE LEGAL POSITION AS OF {pointInTimeDate}
@@ -286,7 +275,7 @@ export const RegulatoryTemporalObligationsView: React.FC<
                     return (
                       <div
                         key={ver.versionId}
-                        className={`p-6 rounded-3xl border space-y-3 ${
+                        className={`p-5 rounded-xl border space-y-3 ${
                           isGoverning
                             ? 'bg-[var(--surface-card-elevated)] border-[var(--action-primary)]'
                             : 'bg-[var(--surface-card)] border-[var(--border-card)]'
@@ -332,12 +321,15 @@ export const RegulatoryTemporalObligationsView: React.FC<
           {/* TAB 2: 03. REGULATORY CHANGE INTELLIGENCE */}
           {activeSubTab === 'changes' && (
             <div className="space-y-4">
+              <div className="caption-4 font-mono text-[var(--text-metadata)]">
+                ILLUSTRATIVE SAMPLE CHANGES · STATIC DATASET
+              </div>
               {regulatoryChanges.map((change) => {
                 const verInfo = getDocumentVersionById(change.instrumentId);
                 return (
                   <div
                     key={change.id}
-                    className="p-6 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-3xl space-y-4"
+                    className="p-5 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-xl space-y-4"
                   >
                     <div className="flex flex-col md:flex-row md:items-center justify-between gap-2 pb-4 border-b border-[var(--border-subtle)]">
                       <div>
@@ -411,18 +403,18 @@ export const RegulatoryTemporalObligationsView: React.FC<
               {/* Statutory Obligations Matrix & Gap Results */}
               <div className="lg:col-span-7 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h2 className="title-2 text-[var(--text-primary)]">
-                    Extracted statutory obligations and policy gap results
+                  <h2 className="title-3 text-[var(--text-primary)]">
+                    Sample statutory obligations ({obligations.length})
                   </h2>
                   <span className="caption-4 font-mono text-[var(--text-metadata)]">
-                    No false reassurance rule: never certifies compliance
+                    Baseline sample items · Audit runs live against your pasted policy
                   </span>
                 </div>
 
                 {obligations.map((obl) => (
                   <div
                     key={obl.id}
-                    className="p-6 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-3xl space-y-3"
+                    className="p-5 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-xl space-y-3"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="caption-3 font-mono text-[var(--text-metadata)]">
@@ -494,19 +486,14 @@ export const RegulatoryTemporalObligationsView: React.FC<
               {/* Live Company Policy Gap Analyzer */}
               <form
                 onSubmit={handleRunPolicyGapAudit}
-                className="lg:col-span-5 p-6 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-3xl space-y-4 h-fit"
+                className="lg:col-span-5 p-5 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-xl space-y-3 h-fit"
               >
                 <div>
-                  <div className="caption-3 font-mono text-[var(--action-primary)]">
-                    POLICY VS LAW GAP AUDITOR (CAPABILITY 05)
-                  </div>
-                  <h2 className="title-1 text-[var(--text-primary)] mt-1">
-                    Compare company HR policy against statutory obligations
+                  <h2 className="title-3 text-[var(--text-primary)]">
+                    Run policy audit
                   </h2>
-                  <p className="caption-2 text-[var(--text-secondary)] mt-1">
-                    Paste internal company payroll or standing order policies
-                    below to identify potential deadline or threshold
-                    discrepancies.
+                  <p className="caption-4 text-[var(--text-secondary)] mt-0.5">
+                    Paste internal policy text to check for deadline or threshold gaps.
                   </p>
                 </div>
 
@@ -524,10 +511,9 @@ export const RegulatoryTemporalObligationsView: React.FC<
                 {isAuditing && (
                   <div
                     role="status"
-                    className="p-3 bg-[var(--surface-card-inset)] border border-[var(--border-subtle)] rounded-lg space-y-2 animate-pulse"
+                    className="p-3 bg-[var(--surface-card-inset)] border border-[var(--border-subtle)] rounded-lg caption-2 text-[var(--text-secondary)]"
                   >
-                    <div className="h-3 w-48 bg-[var(--border-subtle)] rounded-sm" />
-                    <div className="h-3 w-64 bg-[var(--border-card)] rounded-sm" />
+                    Auditing policy clauses...
                   </div>
                 )}
 
@@ -544,11 +530,9 @@ export const RegulatoryTemporalObligationsView: React.FC<
                 <button
                   type="submit"
                   disabled={isAuditing}
-                  className="w-full button-sm py-2 px-3 text-[var(--text-primary)] bg-[var(--action-primary)] hover:opacity-90 disabled:opacity-50 rounded-lg active:scale-[0.98] transition-[transform,opacity] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer"
+                  className="w-full button-sm py-2 px-3 text-[var(--text-primary)] bg-[var(--action-primary)] hover:opacity-90 disabled:opacity-50 rounded-lg cursor-pointer"
                 >
-                  {isAuditing
-                    ? 'Auditing policy against statutory corpus...'
-                    : 'Run live policy vs law gap audit'}
+                  {isAuditing ? 'Auditing...' : 'Run audit'}
                 </button>
               </form>
             </div>

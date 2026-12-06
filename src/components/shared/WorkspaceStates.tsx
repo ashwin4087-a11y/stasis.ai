@@ -78,78 +78,16 @@ interface WorkspaceSkeletonProps {
 /**
  * Interface-shaped skeleton loading state (B9: never a generic circular spinner).
  */
-export const WorkspaceSkeleton: React.FC<WorkspaceSkeletonProps> = ({
-  variant = 'overview',
-}) => {
+export const WorkspaceSkeleton: React.FC<WorkspaceSkeletonProps> = () => {
   return (
     <div
       role="status"
       aria-live="polite"
-      aria-label="Loading workspace content"
-      className="space-y-6"
+      aria-label="Loading content"
+      className="p-4 bg-[var(--surface-card-inset)] border border-[var(--border-subtle)] rounded-xl flex items-center gap-3 caption-2 text-[var(--text-secondary)]"
     >
-      <div className="p-4 bg-[var(--surface-card-inset)] border border-[var(--border-subtle)] rounded-xl flex items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <BrandLogo size="sm" />
-          <span className="caption-3 font-mono text-[var(--text-secondary)]">
-            Synchronizing page anchored provisions and provenance index...
-          </span>
-        </div>
-        <span className="caption-4 font-mono text-[var(--text-metadata)]">
-          Verifying SHA 256 checksums
-        </span>
-      </div>
-
-      {variant === 'overview' && (
-        <>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            {[0, 1, 2, 3].map((idx) => (
-              <div
-                key={idx}
-                className="p-6 bg-[var(--surface-card-inset)] border border-[var(--border-subtle)] rounded-2xl space-y-3 animate-pulse"
-              >
-                <div className="h-3 w-28 bg-[var(--surface-card-elevated)] rounded-sm" />
-                <div className="h-8 w-16 bg-[var(--border-card)] rounded-md" />
-                <div className="h-3 w-40 bg-[var(--surface-card-elevated)] rounded-sm" />
-              </div>
-            ))}
-          </div>
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            <div className="lg:col-span-7 p-6 bg-[var(--surface-card-inset)] border border-[var(--border-subtle)] rounded-2xl space-y-4 animate-pulse">
-              <div className="h-4 w-48 bg-[var(--surface-card-elevated)] rounded-sm" />
-              <div className="h-20 w-full bg-[var(--surface-card)] rounded-lg" />
-              <div className="h-20 w-full bg-[var(--surface-card)] rounded-lg" />
-            </div>
-            <div className="lg:col-span-5 p-6 bg-[var(--surface-card-inset)] border border-[var(--border-subtle)] rounded-2xl space-y-4 animate-pulse">
-              <div className="h-4 w-44 bg-[var(--surface-card-elevated)] rounded-sm" />
-              <div className="h-32 w-full bg-[var(--surface-card)] rounded-lg" />
-            </div>
-          </div>
-        </>
-      )}
-
-      {variant !== 'overview' && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          {[0, 1].map((col) => (
-            <div
-              key={col}
-              className="p-6 bg-[var(--surface-card-inset)] border border-[var(--border-subtle)] rounded-2xl space-y-4 animate-pulse"
-            >
-              <div className="flex items-center justify-between">
-                <div className="h-3 w-36 bg-[var(--surface-card-elevated)] rounded-sm" />
-                <div className="h-3 w-20 bg-[var(--surface-card-elevated)] rounded-sm" />
-              </div>
-              <div className="h-5 w-64 bg-[var(--border-card)] rounded-sm" />
-              <div className="p-4 bg-[var(--surface-card)] border border-[var(--border-subtle)] rounded-lg space-y-2">
-                <div className="h-3 w-full bg-[var(--surface-card-elevated)] rounded-sm" />
-                <div className="h-3 w-11/12 bg-[var(--surface-card-elevated)] rounded-sm" />
-                <div className="h-3 w-4/5 bg-[var(--surface-card-elevated)] rounded-sm" />
-              </div>
-              <div className="h-4 w-48 bg-[var(--surface-card-elevated)] rounded-sm" />
-            </div>
-          ))}
-        </div>
-      )}
+      <BrandLogo size="sm" />
+      <span>Comparing provisions...</span>
     </div>
   );
 };

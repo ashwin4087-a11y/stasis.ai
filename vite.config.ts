@@ -43,9 +43,6 @@ export default defineConfig(() => {
                   if (/[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/.test(moduleId)) {
                     return 'vendor-react';
                   }
-                  if (/[\\/]node_modules[\\/](gsap|@gsap|lenis)[\\/]/.test(moduleId)) {
-                    return 'vendor-motion';
-                  }
                   return null;
                 },
               },
