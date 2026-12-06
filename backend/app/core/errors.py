@@ -18,5 +18,9 @@ class DuplicateDocumentError(RuntimeError):
     """Raised when the same PDF content has already been ingested."""
 
 
+class DocumentNotFoundError(LookupError):
+    """Raised when a requested document ID does not exist."""
+
+
 class FileStorageError(RuntimeError):
     """Raised when an uploaded PDF cannot be stored on the configured filesystem."""

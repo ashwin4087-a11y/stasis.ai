@@ -1,4 +1,4 @@
-"""Optional API token authentication enforced via X-Stasis-Api-Key."""
+"""API token authentication enforced via X-Stasis-Api-Key."""
 
 import hmac
 
@@ -13,10 +13,15 @@ _api_key_header = APIKeyHeader(name="X-Stasis-Api-Key", auto_error=False)
 def require_api_key(
     api_key: str | None = Security(_api_key_header),
 ) -> None:
-    """Enforce X-Stasis-Api-Key with constant-time comparison when STASIS_API_TOKEN is set."""
-    expected_token = settings.STASIS_API_TOKEN.strip()
+    """Enforce X-Stasis-Api-Key with constant-time comparison; fail closed outside development."""
+    expected_token = settings.get_api_token()
     if not expected_token:
-        return
+        if settings.is_development:
+            return
+        raise HTTPException(
+            status_code=503,
+            detail="API authentication is not configured for this environment.",
+        )
     if not api_key or not hmac.compare_digest(
         api_key.encode("utf-8"), expected_token.encode("utf-8")
     ):

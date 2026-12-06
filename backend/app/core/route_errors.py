@@ -26,8 +26,11 @@ async def execute_model_service(
     try:
         return await run_in_threadpool(operation, *args)
     except BackendConfigurationError as exc:
-        logger.warning("Model operation unavailable: %s", exc)
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
+        logger.error("Model operation unavailable: %s", exc)
+        raise HTTPException(
+            status_code=503,
+            detail="A required backend service configuration is missing.",
+        ) from exc
     except OllamaTimeoutError as exc:
         logger.warning("Local model inference timed out: %s", exc)
         raise HTTPException(

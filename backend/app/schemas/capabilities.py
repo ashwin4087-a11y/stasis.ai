@@ -17,6 +17,19 @@ class APIModel(BaseModel):
     model_config = ConfigDict(populate_by_name=True, extra="forbid")
 
 
+def _normalize_document_ids(value: list[str] | None) -> list[str] | None:
+    if value is None:
+        return None
+    cleaned: list[str] = []
+    for item in value:
+        doc_id = item.strip()
+        if not doc_id:
+            raise ValueError("documentIds entries cannot be blank.")
+        if doc_id not in cleaned:
+            cleaned.append(doc_id)
+    return cleaned
+
+
 class CopilotRequest(APIModel):
     query: str = Field(min_length=2, max_length=1500)
     assumed_date: str = Field(default_factory=_local_today, alias="assumedDate")
@@ -27,6 +40,14 @@ class CopilotRequest(APIModel):
     document_ids: list[str] | None = Field(
         default=None, alias="documentIds", max_length=50
     )
+
+    @field_validator("query")
+    @classmethod
+    def validate_query(cls, value: str) -> str:
+        cleaned = value.strip()
+        if len(cleaned) < 2:
+            raise ValueError("query must contain at least 2 non-whitespace characters.")
+        return cleaned
 
     @field_validator("assumed_date")
     @classmethod
@@ -39,16 +60,7 @@ class CopilotRequest(APIModel):
     @field_validator("document_ids")
     @classmethod
     def validate_document_ids(cls, value: list[str] | None) -> list[str] | None:
-        if value is None:
-            return None
-        cleaned: list[str] = []
-        for item in value:
-            doc_id = item.strip()
-            if not doc_id:
-                raise ValueError("documentIds entries cannot be blank.")
-            if doc_id not in cleaned:
-                cleaned.append(doc_id)
-        return cleaned
+        return _normalize_document_ids(value)
 
 
 class CopilotCitation(APIModel):
@@ -228,6 +240,25 @@ class AgentWorkflowModelOutput(APIModel):
 class AgentWorkflowRequest(APIModel):
     research_objective: str = Field(alias="researchObjective", min_length=3, max_length=2000)
     as_of_date: date | None = Field(default=None, alias="assumedDate")
+    domain: DomainName = "legal"
+    document_ids: list[str] | None = Field(
+        default=None, alias="documentIds", max_length=50
+    )
+
+    @field_validator("research_objective")
+    @classmethod
+    def validate_research_objective(cls, value: str) -> str:
+        cleaned = value.strip()
+        if len(cleaned) < 3:
+            raise ValueError(
+                "researchObjective must contain at least 3 non-whitespace characters."
+            )
+        return cleaned
+
+    @field_validator("document_ids")
+    @classmethod
+    def validate_document_ids(cls, value: list[str] | None) -> list[str] | None:
+        return _normalize_document_ids(value)
 
 
 class AgentWorkflowResponse(APIModel):

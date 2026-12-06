@@ -2,6 +2,7 @@ from datetime import date, datetime
 
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
+    CheckConstraint,
     Computed,
     Date,
     DateTime,
@@ -28,6 +29,9 @@ class DocumentModel(Base):
     sha256_checksum: Mapped[str] = mapped_column(String(64), unique=True, index=True)
     page_count: Mapped[int] = mapped_column(Integer)
     storage_path: Mapped[str] = mapped_column(String(1024))
+    domain: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="legal", server_default="legal", index=True
+    )
     jurisdiction: Mapped[str | None] = mapped_column(String(128), nullable=True)
     publication_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     commencement_date: Mapped[date | None] = mapped_column(Date, nullable=True)
@@ -38,6 +42,10 @@ class DocumentModel(Base):
     )
     pages: Mapped[list["DocumentPageModel"]] = relationship(
         back_populates="document", cascade="all, delete-orphan"
+    )
+
+    __table_args__ = (
+        CheckConstraint("domain IN ('legal', 'academic')", name="ck_documents_domain"),
     )
 
 
@@ -90,9 +98,9 @@ class DocumentChunkModel(Base):
         Index(
             "ix_document_chunks_embedding_cosine",
             "embedding",
-            postgresql_using="ivfflat",
+            postgresql_using="hnsw",
             postgresql_ops={"embedding": "vector_cosine_ops"},
-            postgresql_with={"lists": 100},
+            postgresql_with={"m": 16, "ef_construction": 64},
         ),
         Index(
             "ix_document_chunks_search_vector",

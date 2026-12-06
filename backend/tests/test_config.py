@@ -1,7 +1,9 @@
-import pytest
-from pydantic import ValidationError
+from pathlib import Path
 
-from app.core.config import Settings
+import pytest
+from pydantic import SecretStr, ValidationError
+
+from app.core.config import _DEFAULT_ENV_FILE, Settings
 
 
 def test_ollama_settings_have_local_defaults() -> None:
@@ -97,5 +99,73 @@ def test_model_preload_is_opt_in_only(monkeypatch) -> None:
     with TestClient(main.app):
         pass
     assert calls == ["warmed"]
+
+
+def test_env_file_is_anchored_to_backend_directory(monkeypatch, tmp_path) -> None:
+    expected_env = Path(__file__).resolve().parents[1] / ".env"
+    assert _DEFAULT_ENV_FILE == expected_env
+    assert Settings.model_config["env_file"] == expected_env
+
+    # Loading default settings stays anchored regardless of current working directory.
+    monkeypatch.chdir(tmp_path)
+    isolated = tmp_path / "isolated.env"
+    isolated.write_text("OLLAMA_MODEL=cwd-override\n", encoding="utf-8")
+    loaded = Settings(_env_file=isolated)
+    assert loaded.OLLAMA_MODEL == "cwd-override"
+
+
+def test_sensitive_settings_use_secret_str_and_mask_values() -> None:
+    config = Settings(
+        _env_file=None,
+        ENVIRONMENT="production",
+        DATABASE_URL="postgresql+psycopg://postgres:super-db-pass@localhost:5432/stasis_ai",
+        STASIS_API_TOKEN="super-api-secret",
+    )
+
+    assert isinstance(config.DATABASE_URL, SecretStr)
+    assert isinstance(config.STASIS_API_TOKEN, SecretStr)
+    assert config.get_database_url() == (
+        "postgresql+psycopg://postgres:super-db-pass@localhost:5432/stasis_ai"
+    )
+    assert config.get_api_token() == "super-api-secret"
+    assert "super-db-pass" not in repr(config)
+    assert "super-api-secret" not in repr(config)
+    assert "super-db-pass" not in str(config)
+    assert "super-api-secret" not in str(config)
+
+
+@pytest.mark.parametrize("environment", ["production", "staging", "prod", "qa"])
+def test_non_development_environment_requires_api_token(environment: str) -> None:
+    with pytest.raises(ValidationError, match="STASIS_API_TOKEN"):
+        Settings(_env_file=None, ENVIRONMENT=environment, STASIS_API_TOKEN="")
+
+    with pytest.raises(ValidationError, match="STASIS_API_TOKEN"):
+        Settings(_env_file=None, ENVIRONMENT=environment, STASIS_API_TOKEN="   ")
+
+    valid = Settings(
+        _env_file=None,
+        ENVIRONMENT=environment,
+        STASIS_API_TOKEN="valid-prod-token",
+    )
+    assert valid.is_development is False
+
+
+@pytest.mark.parametrize("environment", ["development", "dev", "local"])
+def test_local_development_environments_allow_empty_api_token(
+    environment: str,
+) -> None:
+    config = Settings(_env_file=None, ENVIRONMENT=environment, STASIS_API_TOKEN="")
+    assert config.is_development is True
+
+
+def test_allowed_origins_include_vite_preview_and_reject_wildcard() -> None:
+    config = Settings(_env_file=None)
+    assert "http://localhost:4173" in config.ALLOWED_ORIGINS
+    assert "http://127.0.0.1:4173" in config.ALLOWED_ORIGINS
+    assert "http://localhost:5173" in config.ALLOWED_ORIGINS
+    assert "http://127.0.0.1:5173" in config.ALLOWED_ORIGINS
+
+    with pytest.raises(ValidationError, match="Wildcard"):
+        Settings(_env_file=None, ALLOWED_ORIGINS=["*"])
 
 

@@ -12,6 +12,8 @@ def test_root_health_endpoint() -> None:
     payload = response.json()
     assert payload["status"] == "ok"
     assert payload["horizon"] == "Horizon 1 Foundation"
+    assert "database_configured" not in payload
+    assert "DATABASE_URL" not in response.text
 
 
 def test_v1_health_endpoint() -> None:
@@ -21,6 +23,25 @@ def test_v1_health_endpoint() -> None:
     assert payload["api_version"] == "v1"
     assert "ingestion" in payload["services"]
     assert "temporal" in payload["services"]
+    assert "postgres_version" not in payload["database"]
+    assert "error" not in payload["database"]
+    assert "DATABASE_URL" not in response.text
+
+
+def test_v1_health_endpoint_sanitizes_unconfigured_database(monkeypatch) -> None:
+    from pydantic import SecretStr
+
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "DATABASE_URL", SecretStr(""))
+    response = client.get("/api/v1/health")
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["status"] == "degraded"
+    assert payload["database"] == {
+        "connected": False,
+        "vector_extension_available": False,
+    }
 
 
 def test_unimplemented_persistence_routes_do_not_return_success_shaped_placeholders() -> None:

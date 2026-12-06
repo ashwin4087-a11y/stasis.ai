@@ -20,14 +20,20 @@ class Base(DeclarativeBase):
 
 @lru_cache(maxsize=1)
 def get_engine() -> Engine:
-    if not settings.DATABASE_URL:
+    database_url = settings.get_database_url()
+    if not database_url:
         raise BackendConfigurationError("DATABASE_URL is not configured.")
-    return create_engine(settings.DATABASE_URL, pool_pre_ping=True, future=True)
+    return create_engine(database_url, pool_pre_ping=True, future=True)
 
 
 @lru_cache(maxsize=1)
 def get_session_factory():
-    return sessionmaker(autocommit=False, autoflush=False, bind=get_engine())
+    return sessionmaker(
+        autocommit=False,
+        autoflush=False,
+        expire_on_commit=False,
+        bind=get_engine(),
+    )
 
 
 def get_db() -> Generator[Session, None, None]:
@@ -35,17 +41,34 @@ def get_db() -> Generator[Session, None, None]:
     db = get_session_factory()()
     try:
         yield db
+    except Exception:
+        db.rollback()
+        raise
     finally:
         db.close()
 
 
+def release_read_session(db: Session | None) -> None:
+    """Close a real SQLAlchemy session immediately after read queries complete."""
+    if isinstance(db, Session):
+        db.close()
+
+
+def dispose_engine() -> None:
+    """Dispose cached engine connections on application shutdown."""
+    get_session_factory.cache_clear()
+    if get_engine.cache_info().currsize > 0:
+        get_engine().dispose()
+        get_engine.cache_clear()
+
+
 def verify_postgres_connection() -> dict:
-    """Verifies PostgreSQL connectivity and pgvector extension readiness."""
-    if not settings.DATABASE_URL:
-        return {"connected": False, "error": "DATABASE_URL is not configured."}
+    """Verifies PostgreSQL connectivity and pgvector extension readiness without disclosing host/version metadata."""
+    if not settings.get_database_url():
+        return {"connected": False, "vector_extension_available": False}
     try:
         with get_engine().connect() as conn:
-            version = conn.execute(text("SELECT version();")).scalar()
+            conn.execute(text("SELECT 1;")).scalar()
             vector_available = bool(
                 conn.execute(
                     text(
@@ -55,9 +78,8 @@ def verify_postgres_connection() -> dict:
             )
             return {
                 "connected": True,
-                "postgres_version": version,
                 "vector_extension_available": vector_available,
             }
     except (SQLAlchemyError, BackendConfigurationError):
         logger.exception("PostgreSQL connection probe failed.")
-        return {"connected": False, "error": "PostgreSQL connection failed."}
+        return {"connected": False, "vector_extension_available": False}

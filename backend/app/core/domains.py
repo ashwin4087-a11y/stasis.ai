@@ -22,8 +22,20 @@ _LEGAL_SECTION_PATTERN = re.compile(
 )
 
 _ACADEMIC_NAMED_HEADING_PATTERN = re.compile(
-    r"^(Abstract|Introduction|Conclusions?|References|"
+    r"^(Abstract|Introduction|Background|Related\s+Work|"
+    r"Method(?:ology|s)?|Experiments?|Experimental\s+Setup|"
+    r"Evaluation|Results|Discussion|Limitations|"
+    r"Future\s+Work|Conclusions?(?:\s+and\s+Future\s+Work)?|"
+    r"Acknowledg(?:e)?ments?|Ethics\s+Statement|Broader\s+Impact|"
+    r"References|Supplementary\s+Material|Attention\s+Visualizations|"
     r"Appendix(?:\s+[A-Z0-9]+(?:\.\d+)*)?(?:\s*[:.\-]\s*.+)?)\s*:?\s*$",
+    re.IGNORECASE,
+)
+_ACADEMIC_ROMAN_HEADING_PATTERN = re.compile(
+    r"^((?:I|II|III|IV|V|VI|VII|VIII|IX|X))\.\s+(.+)$"
+)
+_ACADEMIC_CAPTION_PREFIX_PATTERN = re.compile(
+    r"^(?:Figure|Fig\.?|Table|Chart|Algorithm|Listing|Eq\.?|Equation|Theorem|Lemma|Proof)\b",
     re.IGNORECASE,
 )
 _ACADEMIC_NUMBER_ONLY_PATTERN = re.compile(
@@ -46,6 +58,8 @@ def _is_valid_academic_title(title: str) -> bool:
     normalized = " ".join(title.split())
     if not normalized or len(normalized) > 90:
         return False
+    if _ACADEMIC_CAPTION_PREFIX_PATTERN.match(normalized):
+        return False
     words = normalized.split()
     if len(words) > 10:
         return False
@@ -54,9 +68,11 @@ def _is_valid_academic_title(title: str) -> bool:
     if any(ch in _NON_HEADING_SYMBOLS for ch in normalized):
         return False
     return any(
-        len(word) >= 2 and word[0].isupper() and any(ch.islower() for ch in word)
+        len(word) >= 2
+        and word[0].isupper()
+        and (any(ch.islower() for ch in word) or word.isupper())
         for word in words
-    )
+    ) and any(any(ch.islower() for ch in word) for word in words)
 
 
 def _is_plausible_section_number(section_num: str) -> bool:
@@ -69,7 +85,7 @@ def _is_plausible_section_number(section_num: str) -> bool:
 
 
 def detect_academic_heading(line: str, next_line: str | None = None) -> str | None:
-    """Detect Abstract, Introduction, Conclusion, References, Appendix, and numbered headings."""
+    """Detect Abstract, Introduction, Conclusion, References, Appendix, Roman, and numbered headings."""
     normalized = " ".join(line.split())
     if not normalized or len(normalized) > 100:
         return None
@@ -77,6 +93,12 @@ def detect_academic_heading(line: str, next_line: str | None = None) -> str | No
     named_match = _ACADEMIC_NAMED_HEADING_PATTERN.match(normalized)
     if named_match and normalized[0].isupper() and not normalized.endswith("."):
         return normalized.rstrip(":").strip()
+
+    roman_match = _ACADEMIC_ROMAN_HEADING_PATTERN.match(normalized)
+    if roman_match:
+        numeral, title = roman_match.group(1), roman_match.group(2)
+        if _is_valid_academic_title(title):
+            return f"{numeral}. {title.rstrip(':').strip()}"
 
     inline_match = _ACADEMIC_NUMBERED_HEADING_PATTERN.match(normalized)
     if inline_match:
@@ -88,8 +110,10 @@ def detect_academic_heading(line: str, next_line: str | None = None) -> str | No
     if num_only_match and next_line:
         section_num = num_only_match.group(1)
         next_normalized = " ".join(next_line.split())
-        if _is_plausible_section_number(section_num) and _is_valid_academic_title(
-            next_normalized
+        if (
+            _is_plausible_section_number(section_num)
+            and ":" not in next_normalized
+            and _is_valid_academic_title(next_normalized)
         ):
             return f"{section_num} {next_normalized.rstrip(':').strip()}"
 

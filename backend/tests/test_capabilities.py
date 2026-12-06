@@ -135,7 +135,8 @@ def test_missing_ollama_configuration_is_reported(monkeypatch) -> None:
     )
 
     assert response.status_code == 503
-    assert "OLLAMA_BASE_URL" in response.json()["detail"]
+    assert "OLLAMA_BASE_URL" not in response.json()["detail"]
+    assert "configuration is missing" in response.json()["detail"].lower()
 
 
 @pytest.mark.parametrize(
@@ -1049,6 +1050,7 @@ def test_copilot_academic_workflow_skips_temporal_filtering_and_forwards_documen
             "query": "How does scaled dot-product attention work?",
             "as_of_date": None,
             "document_ids": ["PAPER-1"],
+            "domain": "academic",
         }
     ]
     assert observed_system == ACADEMIC_COPILOT_SYSTEM_PROMPT
@@ -1108,6 +1110,7 @@ def test_copilot_legal_default_preserves_temporal_filtering_and_forwards_documen
             "query": "What notice period applies?",
             "as_of_date": date(2025, 9, 15),
             "document_ids": ["LEGAL-DOC-1"],
+            "domain": "legal",
         }
     ]
     assert response.json()["abstentionTriggered"] is True

@@ -2,6 +2,8 @@ import json
 
 from sqlalchemy.orm import Session
 
+from app.core.database import release_read_session
+from app.core.domains import get_domain_profile
 from app.schemas.capabilities import (
     AgentComparisonSummary,
     AgentReportingSummary,
@@ -29,12 +31,56 @@ A difference is not automatically a contradiction, and a single source passage c
 _NO_TOOL_EXECUTED = "Not executed: output synthesized by a single local Ollama call."
 
 
+def _build_evidence_item(item, *, include_legal_metadata: bool) -> dict[str, object]:
+    payload: dict[str, object] = {
+        "documentId": item.document_id,
+        "documentTitle": item.document_title,
+    }
+    if include_legal_metadata:
+        payload.update(
+            {
+                "jurisdiction": item.jurisdiction,
+                "publicationDate": (
+                    item.publication_date.isoformat() if item.publication_date else None
+                ),
+                "commencementDate": (
+                    item.commencement_date.isoformat() if item.commencement_date else None
+                ),
+                "effectiveFrom": (
+                    item.effective_from.isoformat() if item.effective_from else None
+                ),
+                "effectiveUntil": (
+                    item.effective_until.isoformat() if item.effective_until else None
+                ),
+            }
+        )
+    elif item.publication_date is not None:
+        payload["publicationDate"] = item.publication_date.isoformat()
+    payload.update(
+        {
+            "section": item.section_reference or "Unlabeled page",
+            "page": item.page_number,
+            "text": item.content,
+        }
+    )
+    return payload
+
+
 def run_agent_workflow(
     request: AgentWorkflowRequest, db: Session
 ) -> AgentWorkflowResponse:
-    selected = search_hybrid(
-        db, request.research_objective, as_of_date=request.as_of_date
+    profile = get_domain_profile(request.domain)
+    retrieval_as_of_date = (
+        request.as_of_date if profile.apply_temporal_filtering else None
     )
+    selected = search_hybrid(
+        db,
+        request.research_objective,
+        as_of_date=retrieval_as_of_date,
+        document_ids=request.document_ids,
+        domain=profile.name,
+    )
+    release_read_session(db)
     if not selected:
         return AgentWorkflowResponse(
             executionMode="single_model_call",
@@ -69,26 +115,9 @@ def run_agent_workflow(
         )
 
     evidence = [
-        {
-            "documentId": item.document_id,
-            "documentTitle": item.document_title,
-            "jurisdiction": item.jurisdiction,
-            "publicationDate": (
-                item.publication_date.isoformat() if item.publication_date else None
-            ),
-            "commencementDate": (
-                item.commencement_date.isoformat() if item.commencement_date else None
-            ),
-            "effectiveFrom": (
-                item.effective_from.isoformat() if item.effective_from else None
-            ),
-            "effectiveUntil": (
-                item.effective_until.isoformat() if item.effective_until else None
-            ),
-            "section": item.section_reference or "Unlabeled page",
-            "page": item.page_number,
-            "text": item.content,
-        }
+        _build_evidence_item(
+            item, include_legal_metadata=profile.include_legal_metadata_in_prompt
+        )
         for item in selected
     ]
     prompt = (

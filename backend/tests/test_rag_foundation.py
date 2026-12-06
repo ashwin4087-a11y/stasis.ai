@@ -580,3 +580,147 @@ def test_extract_pdf_chunks_attributes_multiple_headings_on_same_page() -> None:
     ]
 
 
+def test_sanitize_upload_filename_strips_paths_and_clamps_long_names() -> None:
+    from app.core.errors import InvalidPDFError
+    from app.services.ingestion import _sanitize_upload_filename
+
+    name, title = _sanitize_upload_filename(r"C:\fakepath\..\..\acts\OSH Code.pdf")
+    assert name == "OSH Code.pdf"
+    assert title == "OSH Code"
+
+    long_name, long_title = _sanitize_upload_filename(f"{'a' * 600}.pdf")
+    assert len(long_name) == 512
+    assert long_name.endswith(".pdf")
+    assert len(long_title) <= 512
+
+    for bad in ("", "..", ".", ".pdf"):
+        with pytest.raises(InvalidPDFError):
+            _sanitize_upload_filename(bad)
+
+
+def test_extract_pdf_chunks_closes_fitz_document_on_failure(monkeypatch) -> None:
+    import sys
+    import types
+
+    from app.core.errors import InvalidPDFError
+
+    closed = []
+
+    class FakeFitzDoc:
+        needs_pass = True
+
+        def close(self) -> None:
+            closed.append(True)
+
+    fake_fitz = types.SimpleNamespace(open=lambda **_kwargs: FakeFitzDoc())
+    monkeypatch.setitem(sys.modules, "fitz", fake_fitz)
+
+    with pytest.raises(InvalidPDFError):
+        extract_pdf_chunks(b"%PDF-1.7 encrypted")
+
+    assert closed == [True]
+
+
+def test_ingest_pdf_short_circuits_duplicates_before_extraction(monkeypatch) -> None:
+    from app.core.errors import DuplicateDocumentError
+    from app.services import ingestion
+
+    class DuplicateQuery:
+        def filter_by(self, **_kwargs):
+            return self
+
+        def first(self):
+            return DocumentModel(id="existing-id")
+
+    class FakeDB:
+        def query(self, _model):
+            return DuplicateQuery()
+
+    called = []
+    monkeypatch.setattr(
+        ingestion,
+        "extract_pdf_chunks",
+        lambda *_args, **_kwargs: called.append("extracted"),
+    )
+
+    with pytest.raises(DuplicateDocumentError):
+        ingestion.ingest_pdf(
+            FakeDB(),
+            original_filename="dup.pdf",
+            pdf_bytes=b"%PDF-1.7 duplicate",
+        )
+
+    assert called == []
+
+
+def test_ingest_pdf_cleans_up_storage_file_when_commit_fails(monkeypatch, tmp_path) -> None:
+    from sqlalchemy.exc import OperationalError
+
+    from app.core.config import settings
+    from app.services import ingestion
+    from app.services.ingestion import ExtractedChunk, ExtractedPage
+
+    monkeypatch.setattr(settings, "STORAGE_DIR", str(tmp_path))
+    monkeypatch.setattr(
+        ingestion,
+        "extract_pdf_chunks",
+        lambda *_args, **_kwargs: (
+            1,
+            [ExtractedPage(1, "Section 1 Notice.")],
+            [ExtractedChunk(1, "Section 1", "Section 1 Notice.", 0)],
+        ),
+    )
+    monkeypatch.setattr(ingestion, "embed_texts", lambda texts: [[0.1] * 384 for _ in texts])
+
+    class EmptyQuery:
+        def filter_by(self, **_kwargs):
+            return self
+
+        def first(self):
+            return None
+
+    events: list[str] = []
+
+    class FailingCommitDB:
+        def query(self, _model):
+            return EmptyQuery()
+
+        def add(self, _obj) -> None:
+            events.append("add")
+
+        def flush(self) -> None:
+            events.append("flush")
+
+        def commit(self) -> None:
+            raise OperationalError("stmt", {}, Exception("db down"))
+
+        def rollback(self) -> None:
+            events.append("rollback")
+
+    with pytest.raises(OperationalError):
+        ingestion.ingest_pdf(
+            FailingCommitDB(),
+            original_filename="notice.pdf",
+            pdf_bytes=b"%PDF-1.7 valid",
+        )
+
+    assert events == ["add", "flush", "rollback"]
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_rerank_rejects_malformed_nested_scores_as_model_output_error(monkeypatch) -> None:
+    import numpy as np
+
+    from app.core.errors import ModelOutputError
+    from app.services import embeddings
+
+    class BadCrossEncoder:
+        def predict(self, _pairs, **_kwargs):
+            return np.array([[0.2, 0.8]])
+
+    monkeypatch.setattr(embeddings, "_cross_encoder", lambda: BadCrossEncoder())
+
+    with pytest.raises(ModelOutputError):
+        rerank("query", ["passage"])
+
+

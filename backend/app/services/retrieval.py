@@ -9,12 +9,13 @@ from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.core.domains import DomainName, get_domain_profile
 from app.db.models import DocumentChunkModel, DocumentModel, DocumentPageModel
 from app.services.embeddings import embed_texts, rerank
 
 logger = logging.getLogger(__name__)
 
-_KEYWORD_TOKEN_PATTERN = re.compile(r"[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*")
+_KEYWORD_TOKEN_PATTERN = re.compile(r"[A-Za-z0-9]+(?:[.-][A-Za-z0-9]+)*")
 # Keep negations (not, no, nor, neither, never, without, unless, except)
 # and legal modals/identifiers (shall, must, may, section, rule, act) intact.
 _STOPWORDS = frozenset(
@@ -103,6 +104,7 @@ class RetrievedPassage:
     commencement_date: date | None
     effective_from: date | None
     effective_until: date | None
+    domain: DomainName = "legal"
 
 
 def reciprocal_rank_fusion(
@@ -124,12 +126,16 @@ def search_hybrid(
     limit: int | None = None,
     as_of_date: date | None = None,
     document_ids: Sequence[str] | None = None,
+    domain: DomainName | None = None,
 ) -> list[RetrievedPassage]:
     if not query.strip():
         return []
 
     total_start = time.perf_counter()
     filters = []
+    if domain is not None:
+        profile = get_domain_profile(domain)
+        filters.append(DocumentModel.domain == profile.name)
     if as_of_date:
         filters.extend(
             [
@@ -262,6 +268,7 @@ def search_hybrid(
             commencement_date=document.commencement_date,
             effective_from=document.effective_from,
             effective_until=document.effective_until,
+            domain=getattr(document, "domain", None) or "legal",
         )
         for (chunk, page, document), score in selected_rows
     ]

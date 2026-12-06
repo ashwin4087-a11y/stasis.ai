@@ -7,7 +7,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.concurrency import run_in_threadpool
 
-from app.core.config import settings
+from app.core.config import Settings, settings
+from app.core.database import dispose_engine
 from app.core.errors import (
     BackendConfigurationError,
     FileStorageError,
@@ -23,81 +24,110 @@ logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
-async def _lifespan(_app: FastAPI):
-    if settings.PRELOAD_LOCAL_MODELS:
+async def _lifespan(application: FastAPI):
+    config: Settings = getattr(application.state, "config", settings)
+    if not config.is_development and not config.get_api_token():
+        raise BackendConfigurationError(
+            "STASIS_API_TOKEN must be configured outside development."
+        )
+    if config.PRELOAD_LOCAL_MODELS:
         await run_in_threadpool(warmup_local_models)
-    yield
+    try:
+        yield
+    finally:
+        await run_in_threadpool(dispose_engine)
 
 
-app = FastAPI(
-    title=settings.PROJECT_NAME,
-    version=settings.VERSION,
-    description="STASIS.ai Modular Monolith — Legal Intelligence & Regulatory Reasoning Engine",
-    openapi_url=f"{settings.API_V1_STR}/openapi.json",
-    lifespan=_lifespan,
-)
+def create_app(config: Settings = settings) -> FastAPI:
+    is_dev = config.is_development
+    application = FastAPI(
+        title=config.PROJECT_NAME,
+        version=config.VERSION,
+        description="STASIS.ai Modular Monolith — Legal Intelligence & Regulatory Reasoning Engine",
+        openapi_url=f"{config.API_V1_STR}/openapi.json" if is_dev else None,
+        docs_url="/docs" if is_dev else None,
+        redoc_url="/redoc" if is_dev else None,
+        lifespan=_lifespan,
+    )
+    application.state.config = config
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=settings.ALLOWED_ORIGINS,
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
-app.include_router(api_router, prefix=settings.API_V1_STR)
-
-
-@app.exception_handler(BackendConfigurationError)
-async def backend_configuration_error(
-    _request: Request, exc: BackendConfigurationError
-) -> JSONResponse:
-    return JSONResponse(status_code=503, content={"detail": str(exc)})
-
-
-@app.exception_handler(ModelProviderError)
-async def model_provider_error(
-    _request: Request, exc: ModelProviderError
-) -> JSONResponse:
-    logger.error("Model provider unavailable: %s", exc)
-    return JSONResponse(
-        status_code=502, content={"detail": "A configured model service is unavailable."}
+    application.add_middleware(
+        CORSMiddleware,
+        allow_origins=config.ALLOWED_ORIGINS,
+        allow_credentials=False,
+        allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+        allow_headers=["Content-Type", "X-Stasis-Api-Key", "Accept"],
     )
 
+    application.include_router(api_router, prefix=config.API_V1_STR)
 
-@app.exception_handler(ModelOutputError)
-async def model_output_error(
-    _request: Request, exc: ModelOutputError
-) -> JSONResponse:
-    logger.warning("Model output failed validation: %s", exc)
-    return JSONResponse(
-        status_code=502, content={"detail": "Model output failed validation."}
-    )
+    @application.exception_handler(BackendConfigurationError)
+    async def backend_configuration_error(
+        _request: Request, exc: BackendConfigurationError
+    ) -> JSONResponse:
+        logger.error("Backend configuration error: %s", exc)
+        return JSONResponse(
+            status_code=503,
+            content={"detail": "A required backend service configuration is missing."},
+        )
+
+    @application.exception_handler(ModelProviderError)
+    async def model_provider_error(
+        _request: Request, exc: ModelProviderError
+    ) -> JSONResponse:
+        logger.error("Model provider unavailable: %s", exc)
+        return JSONResponse(
+            status_code=502,
+            content={"detail": "A configured model service is unavailable."},
+        )
+
+    @application.exception_handler(ModelOutputError)
+    async def model_output_error(
+        _request: Request, exc: ModelOutputError
+    ) -> JSONResponse:
+        logger.warning("Model output failed validation: %s", exc)
+        return JSONResponse(
+            status_code=502, content={"detail": "Model output failed validation."}
+        )
+
+    @application.exception_handler(FileStorageError)
+    async def file_storage_error(
+        _request: Request, exc: FileStorageError
+    ) -> JSONResponse:
+        logger.error("PDF storage unavailable: %s", exc)
+        return JSONResponse(
+            status_code=503,
+            content={"detail": "Document file storage operation failed."},
+        )
+
+    @application.exception_handler(SQLAlchemyError)
+    async def database_error(
+        _request: Request, exc: SQLAlchemyError
+    ) -> JSONResponse:
+        logger.exception("Database request failed.", exc_info=exc)
+        return JSONResponse(
+            status_code=503, content={"detail": "Database service is unavailable."}
+        )
+
+    @application.exception_handler(Exception)
+    async def unexpected_error(_request: Request, exc: Exception) -> JSONResponse:
+        logger.exception("Unhandled server exception.", exc_info=exc)
+        return JSONResponse(
+            status_code=500,
+            content={"detail": "An unexpected internal server error occurred."},
+        )
+
+    @application.get("/health", tags=["system"])
+    async def root_health_check() -> dict:
+        """Sanitized baseline liveness check without internal environment metadata."""
+        return {
+            "status": "ok",
+            "service": config.PROJECT_NAME,
+            "version": config.VERSION,
+            "horizon": "Horizon 1 Foundation",
+        }
+
+    return application
 
 
-@app.exception_handler(FileStorageError)
-async def file_storage_error(
-    _request: Request, exc: FileStorageError
-) -> JSONResponse:
-    logger.error("PDF storage unavailable: %s", exc)
-    return JSONResponse(status_code=503, content={"detail": str(exc)})
-
-
-@app.exception_handler(SQLAlchemyError)
-async def database_error(_request: Request, exc: SQLAlchemyError) -> JSONResponse:
-    logger.exception("Database request failed.", exc_info=exc)
-    return JSONResponse(
-        status_code=503, content={"detail": "Database service is unavailable."}
-    )
-
-
-@app.get("/health", tags=["system"])
-async def root_health_check() -> dict:
-    """Milestone 1 baseline health check endpoint."""
-    return {
-        "status": "ok",
-        "service": settings.PROJECT_NAME,
-        "version": settings.VERSION,
-        "horizon": "Horizon 1 Foundation",
-        "database_configured": bool(settings.DATABASE_URL),
-    }
+app = create_app()

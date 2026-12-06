@@ -104,6 +104,9 @@ class OllamaLLMService:
                 "Ollama returned an invalid response."
             ) from exc
 
+        if isinstance(payload, dict) and isinstance(payload.get("error"), str):
+            logger.error("Ollama returned error payload: %s", payload["error"])
+            raise OllamaProviderError("Ollama returned an error response.")
         generated_text = payload.get("response") if isinstance(payload, dict) else None
         if not isinstance(generated_text, str) or not generated_text.strip():
             raise OllamaResponseError("Ollama returned an invalid response.")
@@ -144,9 +147,13 @@ class OllamaLLMService:
         )
 
         start_time = time.perf_counter()
+        timeout = httpx.Timeout(
+            self._config.OLLAMA_TIMEOUT_SECONDS,
+            connect=min(10.0, self._config.OLLAMA_TIMEOUT_SECONDS),
+        )
         try:
             async with httpx.AsyncClient(
-                timeout=self._config.OLLAMA_TIMEOUT_SECONDS,
+                timeout=timeout,
                 transport=self._transport,
             ) as client:
                 response = await client.post(url, json=request_body)
@@ -177,9 +184,13 @@ class OllamaLLMService:
             transport = self._transport
 
         start_time = time.perf_counter()
+        timeout = httpx.Timeout(
+            self._config.OLLAMA_TIMEOUT_SECONDS,
+            connect=min(10.0, self._config.OLLAMA_TIMEOUT_SECONDS),
+        )
         try:
             with httpx.Client(
-                timeout=self._config.OLLAMA_TIMEOUT_SECONDS,
+                timeout=timeout,
                 transport=transport,
             ) as client:
                 response = client.post(url, json=request_body)
@@ -192,6 +203,18 @@ class OllamaLLMService:
         return self._parse_generation_response(model, response, http_ms)
 
 
+def _strip_json_fences(raw_text: str) -> str:
+    stripped = raw_text.strip()
+    if stripped.startswith("```"):
+        lines = stripped.splitlines()
+        if lines and lines[0].startswith("```"):
+            lines = lines[1:]
+        if lines and lines[-1].strip() == "```":
+            lines = lines[:-1]
+        return "\n".join(lines).strip()
+    return stripped
+
+
 def generate_json(
     *,
     prompt: str,
@@ -201,13 +224,27 @@ def generate_json(
 ) -> ResponseModel:
     llm_service = service or OllamaLLMService()
     output_schema = response_model.model_json_schema(by_alias=True)
-    try:
-        generation = llm_service.generate_sync(
-            prompt=prompt,
-            system_instruction=system_instruction,
-            output_format=output_schema,
-        )
-        return response_model.model_validate_json(generation.response)
-    except (OllamaResponseError, ValidationError) as exc:
-        logger.warning("Ollama response did not match the requested schema.")
-        raise ModelOutputError("Ollama returned invalid structured output.") from exc
+    last_error: Exception | None = None
+    active_prompt = prompt
+    for attempt in range(2):
+        try:
+            generation = llm_service.generate_sync(
+                prompt=active_prompt,
+                system_instruction=system_instruction,
+                output_format=output_schema,
+            )
+            cleaned_response = _strip_json_fences(generation.response)
+            return response_model.model_validate_json(cleaned_response)
+        except (OllamaResponseError, ValidationError) as exc:
+            last_error = exc
+            if attempt == 0:
+                logger.warning(
+                    "Ollama structured JSON failed validation on attempt 1; retrying once."
+                )
+                active_prompt = (
+                    f"{prompt}\n\n"
+                    "FORMAT CORRECTION: Your previous output was not valid JSON matching "
+                    "the required schema. Return ONLY raw valid JSON matching every required field."
+                )
+    logger.warning("Ollama response did not match the requested schema.")
+    raise ModelOutputError("Ollama returned invalid structured output.") from last_error

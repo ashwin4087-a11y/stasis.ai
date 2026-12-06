@@ -22,21 +22,26 @@ say so in the uncertainty note. Do not provide legal advice."""
 def _active_on_date(
     provision: ProvisionForComparison, as_of_date: date
 ) -> bool | None:
+    if provision.effective_until and provision.effective_until <= as_of_date:
+        return False
+    if (
+        (provision.publication_date and provision.publication_date > as_of_date)
+        or (provision.commencement_date and provision.commencement_date > as_of_date)
+        or (provision.effective_from and provision.effective_from > as_of_date)
+    ):
+        return False
     if (
         provision.publication_date is None
         or provision.commencement_date is None
         or provision.effective_from is None
     ):
         return None
-    if (
-        provision.publication_date > as_of_date
-        or provision.commencement_date > as_of_date
-        or provision.effective_from > as_of_date
-    ):
-        return False
-    if provision.effective_until and provision.effective_until <= as_of_date:
-        return False
     return True
+
+
+def _normalized_jurisdiction(value: str | None) -> str | None:
+    cleaned = (value or "").strip().casefold()
+    return cleaned or None
 
 
 def _periods_overlap(
@@ -94,9 +99,11 @@ def compare_provisions(
 
     provision_a = request.provision_a
     provision_b = request.provision_b
+    jurisdiction_a = _normalized_jurisdiction(provision_a.jurisdiction)
+    jurisdiction_b = _normalized_jurisdiction(provision_b.jurisdiction)
     same_jurisdiction = (
-        provision_a.jurisdiction == provision_b.jurisdiction
-        if provision_a.jurisdiction and provision_b.jurisdiction
+        jurisdiction_a == jurisdiction_b
+        if jurisdiction_a and jurisdiction_b
         else None
     )
     active_a = _active_on_date(provision_a, request.as_of_date)

@@ -182,3 +182,106 @@ def test_rag_copilot_sanitizes_ollama_errors(
     assert response.status_code == status_code
     assert response.json() == {"detail": detail}
     assert "private" not in response.text
+
+
+def test_get_db_rolls_back_on_exception_and_always_closes(monkeypatch) -> None:
+    from app.core import database
+
+    events: list[str] = []
+
+    class FakeSession:
+        def rollback(self) -> None:
+            events.append("rollback")
+
+        def close(self) -> None:
+            events.append("close")
+
+    monkeypatch.setattr(database, "get_session_factory", lambda: (lambda: FakeSession()))
+    gen = database.get_db()
+    session = next(gen)
+    assert isinstance(session, FakeSession)
+    with pytest.raises(RuntimeError):
+        gen.throw(RuntimeError("boom"))
+
+    assert events == ["rollback", "close"]
+
+
+def test_copilot_releases_read_session_before_ollama_generation(
+    client, monkeypatch
+) -> None:
+    from datetime import date
+    from sqlalchemy.orm import Session
+
+    from app.services import copilot
+    from app.services.retrieval import RetrievedPassage
+
+    test_client, service = client
+    timeline: list[str] = []
+
+    class TrackedSession(Session):
+        def close(self) -> None:
+            timeline.append("session_closed")
+
+    app.dependency_overrides[get_db] = lambda: TrackedSession()
+    monkeypatch.setattr(
+        copilot,
+        "search_hybrid",
+        lambda *_args, **_kwargs: (
+            timeline.append("retrieval_done"),
+            [
+                RetrievedPassage(
+                    document_id="DOC-A",
+                    document_title="Act A",
+                    jurisdiction="Central",
+                    page_number=1,
+                    section_reference="Section 1",
+                    content="Every employer shall maintain records.",
+                    source_page_text="Every employer shall maintain records.",
+                    relevance_score=0.9,
+                    publication_date=None,
+                    commencement_date=None,
+                    effective_from=date(2020, 1, 1),
+                    effective_until=None,
+                )
+            ],
+        )[1],
+    )
+
+    async def _generate(**_kwargs):
+        timeline.append("llm_called")
+        return LLMGeneration(
+            model="qwen2.5:3b",
+            response=(
+                '{"assumedDateUsed":"2026-12-05","abstentionTriggered":false,'
+                '"directStatutorySummary":"Employers must keep records.",'
+                '"contextualInference":"Grounded.",'
+                '"citations":[{"evidenceIndex":1,'
+                '"verbatimQuote":"Every employer shall maintain records.",'
+                '"roleInAnswer":"States duty."}],'
+                '"verificationNotice":"Verified."}'
+            ),
+        )
+
+    service.generate.side_effect = _generate
+    resp = test_client.post(
+        "/api/v1/copilot/",
+        json={"query": "What must employers maintain?"},
+    )
+
+    assert resp.status_code == 200
+    assert timeline == ["retrieval_done", "session_closed", "llm_called"]
+
+
+def test_app_lifespan_disposes_database_engine_on_shutdown(monkeypatch) -> None:
+    import asyncio
+    from app import main
+
+    disposed = []
+    monkeypatch.setattr(main, "dispose_engine", lambda: disposed.append(True))
+
+    async def _run_lifespan():
+        async with main._lifespan(main.app):
+            pass
+
+    asyncio.run(_run_lifespan())
+    assert disposed == [True]

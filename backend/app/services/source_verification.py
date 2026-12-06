@@ -1,11 +1,37 @@
 import re
 from difflib import SequenceMatcher
 
-_WORD_SPAN_PATTERN = re.compile(r"[A-Za-z0-9]+")
+_WORD_SPAN_PATTERN = re.compile(r"[A-Za-z0-9]+(?:'[A-Za-z]+)?")
 _NUMBER_PATTERN = re.compile(r"\d+(?:\.\d+)?")
+_COMMA_NUMBER_PATTERN = re.compile(r"(?<=\d),(?=\d{3}(?!\d))")
 _SENTENCE_SPLIT_PATTERN = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9\"(\[])")
 _NEGATION_TOKENS = frozenset(
-    {"not", "no", "nor", "neither", "never", "none", "without", "unless", "except", "exempt"}
+    {
+        "not",
+        "no",
+        "nor",
+        "neither",
+        "never",
+        "none",
+        "without",
+        "unless",
+        "except",
+        "exempt",
+        "cannot",
+        "can't",
+        "won't",
+        "don't",
+        "doesn't",
+        "didn't",
+        "isn't",
+        "aren't",
+        "wasn't",
+        "weren't",
+        "shouldn't",
+        "mustn't",
+        "couldn't",
+        "wouldn't",
+    }
 )
 _QUOTE_STOPWORDS = frozenset(
     {
@@ -15,32 +41,146 @@ _QUOTE_STOPWORDS = frozenset(
         "was", "were", "with",
     }
 )
+_CHAR_NORMALIZATIONS: dict[str, str] = {
+    "\ufb00": "ff",
+    "\ufb01": "fi",
+    "\ufb02": "fl",
+    "\ufb03": "ffi",
+    "\ufb04": "ffl",
+    "\u2018": "'",
+    "\u2019": "'",
+    "\u201c": '"',
+    "\u201d": '"',
+    "\u2013": "-",
+    "\u2014": "-",
+    "\u2212": "-",
+}
+
+
+def _project_text(
+    text: str, *, fold_broken_hyphens: bool = False
+) -> tuple[str, list[tuple[int, int]]]:
+    """Project PDF text into normalized form while keeping exact original slice bounds."""
+    out_chars: list[str] = []
+    spans: list[tuple[int, int]] = []
+    length = len(text)
+    index = 0
+    while index < length:
+        ch = text[index]
+        if ch == "\u00ad":
+            # Soft hyphen injected by PDF layout engines.
+            index += 1
+            continue
+        if ch.isspace():
+            ws_start = index
+            while index < length and text[index].isspace():
+                index += 1
+            if out_chars and out_chars[-1] != " ":
+                out_chars.append(" ")
+                spans.append((ws_start, index))
+            continue
+        if ch == "-" and index + 1 < length and text[index + 1].isspace():
+            prev_is_alpha = bool(out_chars and out_chars[-1].isalpha())
+            lookahead = index + 1
+            while lookahead < length and text[lookahead].isspace():
+                lookahead += 1
+            next_is_alpha = lookahead < length and text[lookahead].isalpha()
+            if prev_is_alpha and next_is_alpha:
+                if fold_broken_hyphens:
+                    # Fold PDF word-wrap hyphen+whitespace ("multi-\nplicative" -> "multiplicative").
+                    index = lookahead
+                    continue
+                # Collapse compound hyphen+whitespace ("English-\nto-German" -> "English-to-German").
+                out_chars.append("-")
+                spans.append((index, lookahead))
+                index = lookahead
+                continue
+        replacement = _CHAR_NORMALIZATIONS.get(ch, ch)
+        for rep_ch in replacement:
+            out_chars.append(rep_ch)
+            spans.append((index, index + 1))
+        index += 1
+    if out_chars and out_chars[-1] == " ":
+        out_chars.pop()
+        spans.pop()
+    return "".join(out_chars), spans
+
+
+def _normalize_query_text(text: str, *, fold_hyphens: bool = False) -> str:
+    projected, _ = _project_text(text.strip(), fold_broken_hyphens=fold_hyphens)
+    if fold_hyphens:
+        projected = re.sub(r"(?<=[A-Za-z])-(?=[A-Za-z])", "", projected)
+    return projected
 
 
 def find_verbatim_source_match(source: str, quote: str) -> str | None:
-    """Return the matching source substring when quote whitespace differs only."""
-    words = quote.split()
-    if not words:
+    """Return the matching source substring, tolerating PDF line-wrap splits, ligatures, and whitespace."""
+    if not quote.strip() or not source:
         return None
+    words = quote.split()
     pattern = r"\s+".join(re.escape(word) for word in words)
-    match = re.search(pattern, source)
-    return match.group(0) if match else None
+    direct = re.search(pattern, source)
+    if direct:
+        return direct.group(0)
+
+    # Pass 1: normalized quotes/ligatures/whitespace & compound hyphens ("English- to-German").
+    norm_quote = _normalize_query_text(quote, fold_hyphens=False)
+    if norm_quote:
+        proj_text, spans = _project_text(source, fold_broken_hyphens=False)
+        hit = proj_text.find(norm_quote)
+        if hit != -1:
+            end_pos = hit + len(norm_quote) - 1
+            return source[spans[hit][0] : spans[end_pos][1]]
+
+    # Pass 2: fold PDF line-wrap split words ("multi- plicative" / "multi-\nplicative" vs "multiplicative").
+    folded_quote = _normalize_query_text(quote, fold_hyphens=True)
+    if folded_quote and ("-" in source or "\u00ad" in source):
+        proj_folded, folded_spans = _project_text(source, fold_broken_hyphens=True)
+        proj_folded_no_hyphen_chars: list[str] = []
+        proj_folded_no_hyphen_spans: list[tuple[int, int]] = []
+        for idx, ch in enumerate(proj_folded):
+            if (
+                ch == "-"
+                and idx > 0
+                and idx + 1 < len(proj_folded)
+                and proj_folded[idx - 1].isalpha()
+                and proj_folded[idx + 1].isalpha()
+            ):
+                continue
+            proj_folded_no_hyphen_chars.append(ch)
+            proj_folded_no_hyphen_spans.append(folded_spans[idx])
+        collapsed_src = "".join(proj_folded_no_hyphen_chars)
+        hit = collapsed_src.find(folded_quote)
+        if hit != -1:
+            end_pos = hit + len(folded_quote) - 1
+            matched = source[
+                proj_folded_no_hyphen_spans[hit][0] : proj_folded_no_hyphen_spans[end_pos][1]
+            ]
+            if _guards_pass(quote, matched):
+                return matched
+    return None
+
+
+def _token_source_words(text: str) -> list[str]:
+    projected, _ = _project_text(text, fold_broken_hyphens=True)
+    return [m.group(0).lower() for m in _WORD_SPAN_PATTERN.finditer(projected)]
 
 
 def _content_tokens(text: str) -> set[str]:
     return {
-        token.lower()
-        for token in _WORD_SPAN_PATTERN.findall(text)
-        if token.lower() not in _QUOTE_STOPWORDS
+        token
+        for token in _token_source_words(text)
+        if token not in _QUOTE_STOPWORDS
     }
 
 
 def _numbers(text: str) -> set[str]:
-    return set(_NUMBER_PATTERN.findall(text))
+    decomma = _COMMA_NUMBER_PATTERN.sub("", text)
+    return set(_NUMBER_PATTERN.findall(decomma))
 
 
 def _negations(text: str) -> set[str]:
-    return {token.lower() for token in _WORD_SPAN_PATTERN.findall(text) if token.lower() in _NEGATION_TOKENS}
+    return {token for token in _token_source_words(text) if token in _NEGATION_TOKENS}
 
 
 def _guards_pass(candidate_quote: str, extracted: str) -> bool:
@@ -99,6 +239,13 @@ def extract_supporting_verbatim_span(
     direct = find_verbatim_source_match(source_text, candidate_quote)
     if direct is not None:
         return direct
+
+    # Recover a complete leading sentence when an LLM quote clipped near schema maxLength (300 chars).
+    quote_sentences = _sentence_spans(candidate_quote)
+    if len(quote_sentences) >= 2 and quote_sentences[0].endswith((".", "!", "?")):
+        first_sent_match = find_verbatim_source_match(source_text, quote_sentences[0])
+        if first_sent_match is not None and _guards_pass(candidate_quote, first_sent_match):
+            return first_sent_match
 
     src_tokens = [
         (m.group(0).lower(), m.start(), m.end())

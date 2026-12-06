@@ -135,3 +135,55 @@ def test_effective_until_is_exclusive_at_period_boundary(monkeypatch):
     assert temporal["provisionAActive"] is False
     assert temporal["effectivePeriodsOverlap"] is False
     assert response.json()["outputLabel"] == "No contradiction established"
+
+
+def test_expired_effective_until_overrides_missing_start_dates(monkeypatch):
+    from app.services import legal_reasoning
+
+    monkeypatch.setattr(
+        legal_reasoning,
+        "generate_json",
+        lambda **_: ComparisonModelOutput(
+            evidenceSufficient=True,
+            semanticRelationship="contradiction",
+            legalRelationship="none",
+            explanation="The stated deadlines differ.",
+            uncertaintyNote="Start dates are omitted.",
+        ),
+    )
+    body = _request_body()
+    body["provisionB"]["publicationDate"] = None
+    body["provisionB"]["commencementDate"] = None
+    body["provisionB"]["effectiveFrom"] = None
+    body["provisionB"]["effectiveUntil"] = "2021-12-31"
+
+    response = client.post("/api/v1/findings/compare", json=body)
+
+    assert response.status_code == 200
+    assert response.json()["temporalApplicability"]["provisionBActive"] is False
+    assert response.json()["outputLabel"] == "No contradiction established"
+
+
+def test_jurisdiction_comparison_ignores_case_and_whitespace(monkeypatch):
+    from app.services import legal_reasoning
+
+    monkeypatch.setattr(
+        legal_reasoning,
+        "generate_json",
+        lambda **_: ComparisonModelOutput(
+            evidenceSufficient=True,
+            semanticRelationship="contradiction",
+            legalRelationship="none",
+            explanation="Both provisions apply centrally.",
+            uncertaintyNote="Dates verified.",
+        ),
+    )
+    body = _request_body()
+    body["provisionA"]["jurisdiction"] = " Central "
+    body["provisionB"]["jurisdiction"] = "central"
+
+    response = client.post("/api/v1/findings/compare", json=body)
+
+    assert response.status_code == 200
+    assert response.json()["temporalApplicability"]["sameJurisdiction"] is True
+    assert response.json()["outputLabel"] == "Potential contradiction detected"
