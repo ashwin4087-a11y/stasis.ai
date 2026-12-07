@@ -1,20 +1,18 @@
 import React from 'react';
 import { INITIAL_DOCUMENTS } from '../../data/indianLabourCorpus';
+import { LegalDocument } from '../../types/stasis';
+import { resolveDocumentVersionLookup } from '../../lib/documentVersions';
 import { BrandLogo } from './BrandLogo';
 import { PlusCircle } from '@phosphor-icons/react';
 
-/**
- * Looks up the verified document version from the corpus without fabricating missing metadata.
- */
-export function getDocumentVersionById(docId: string): {
+export function getDocumentVersionById(
+  docId: string,
+  documents: LegalDocument[] = []
+): {
   version: string;
   verified: boolean;
 } {
-  const found = INITIAL_DOCUMENTS.find((d) => d.id === docId);
-  if (found && found.version) {
-    return { version: found.version, verified: true };
-  }
-  return { version: 'Version not available in record', verified: false };
+  return resolveDocumentVersionLookup(docId, documents, INITIAL_DOCUMENTS);
 }
 
 interface WorkspaceSkeletonProps {

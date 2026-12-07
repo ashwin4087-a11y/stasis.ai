@@ -19,11 +19,18 @@ from app.db.models import DocumentChunkModel, DocumentModel, DocumentPageModel
 from app.schemas.documents import (
     DocumentChunkRecord,
     DocumentChunksResponse,
+    DocumentComparisonRequest,
     DocumentDeleteResponse,
     DocumentListResponse,
     DocumentRecord,
     DocumentUploadResponse,
+    DocumentVersionComparisonResponse,
     StorageReconciliationResponse,
+)
+from app.services.document_comparison import (
+    compare_document_versions,
+    resolve_document_versions,
+    to_document_record,
 )
 from app.services.ingestion import (
     delete_document,
@@ -44,7 +51,32 @@ def list_documents(
     if domain is not None:
         query = query.filter(DocumentModel.domain == domain)
     items = query.order_by(DocumentModel.created_at.desc()).all()
-    return DocumentListResponse(items=items)
+    version_map = resolve_document_versions(items)
+    return DocumentListResponse(
+        items=[to_document_record(item, version_map.get(item.id)) for item in items]
+    )
+
+
+@router.post("/compare", response_model=DocumentVersionComparisonResponse)
+async def compare_documents_route(
+    payload: DocumentComparisonRequest,
+    db: Session = Depends(get_db),
+) -> DocumentVersionComparisonResponse:
+    try:
+        return await run_in_threadpool(
+            compare_document_versions,
+            db,
+            base_document_id=payload.base_document_id,
+            target_document_id=payload.target_document_id,
+            include_unchanged=payload.include_unchanged,
+        )
+    except DocumentNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except SQLAlchemyError as exc:
+        logger.exception("Document comparison failed.")
+        raise HTTPException(
+            status_code=503, detail="Document comparison is unavailable."
+        ) from exc
 
 
 def _validate_document_id(document_id: str) -> str:
@@ -136,8 +168,17 @@ def _ingest_and_build_upload_response(
         effective_from=effective_from,
         effective_until=effective_until,
     )
+    family_candidates = (
+        db.query(DocumentModel).filter(DocumentModel.domain == document.domain).all()
+        if hasattr(db, "query")
+        else [document]
+    )
+    if all(candidate.id != document.id for candidate in family_candidates):
+        family_candidates.append(document)
+    version_map = resolve_document_versions(family_candidates)
+    record = to_document_record(document, version_map.get(document.id))
     return DocumentUploadResponse(
-        **DocumentRecord.model_validate(document).model_dump(),
+        **record.model_dump(),
         chunks=[
             DocumentChunkRecord.model_validate(chunk)
             for page in document.pages

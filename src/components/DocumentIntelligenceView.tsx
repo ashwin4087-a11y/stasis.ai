@@ -607,7 +607,7 @@ export const DocumentIntelligenceView: React.FC<
                         <td className="py-3 px-4 text-[var(--text-primary)] align-top">
                           <div className="title-4">{doc.title}</div>
                           <div className="caption-4 font-mono text-[var(--text-muted)] mt-0.5">
-                            {isLive ? 'Indexed PDF' : doc.version}
+                            {isLive ? doc.version || 'Indexed PDF' : doc.version}
                           </div>
                         </td>
                         <td className="py-3 px-4 font-mono caption-4 text-[var(--text-secondary)] whitespace-nowrap align-top">
@@ -649,7 +649,7 @@ export const DocumentIntelligenceView: React.FC<
                   <span>·</span>
                   <span>
                     {selectedDoc.type === 'Uploaded PDF'
-                      ? 'Indexed PDF'
+                      ? selectedDoc.version || 'Indexed PDF'
                       : 'Illustrative sample'}
                   </span>
                   <span>·</span>

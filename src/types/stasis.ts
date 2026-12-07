@@ -16,6 +16,10 @@ export interface LegalDocument {
   commencementDate: string | null;
   effectivePeriod: string | null;
   version: string;
+  documentFamily?: string | null;
+  versionNumber?: number | null;
+  totalVersions?: number | null;
+  previousVersionId?: string | null;
   checksum: string;
   pageCount: number;
   language: string;

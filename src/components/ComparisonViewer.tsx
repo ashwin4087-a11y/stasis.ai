@@ -15,7 +15,11 @@ import {
   WorkspaceSkeleton,
   getDocumentVersionById,
 } from './shared/WorkspaceStates';
-import { stasisApi, toIsoDateOrNull } from '../lib/api';
+import { stasisApi, toIsoDateOrNull, type DocumentVersionComparisonResponse } from '../lib/api';
+import { pickDefaultVersionPair } from '../lib/documentVersions';
+
+type ComparisonViewMode = 'comparison' | 'versions' | 'findings';
+type VersionDiffFilter = 'all' | 'modified' | 'added' | 'removed' | 'unchanged';
 
 interface ComparisonViewerProps {
   documents?: LegalDocument[];
@@ -129,13 +133,40 @@ export const ComparisonViewer: React.FC<ComparisonViewerProps> = ({
     null
   );
 
-  const [activeViewMode, setActiveViewMode] = useState<'comparison' | 'findings'>(
-    mode
+  const [activeViewMode, setActiveViewMode] = useState<ComparisonViewMode>(mode);
+  const [baseVersionDocId, setBaseVersionDocId] = useState<string>('');
+  const [targetVersionDocId, setTargetVersionDocId] = useState<string>('');
+  const [includeUnchangedPassages, setIncludeUnchangedPassages] =
+    useState<boolean>(false);
+  const [versionDiffFilter, setVersionDiffFilter] =
+    useState<VersionDiffFilter>('all');
+  const [versionComparison, setVersionComparison] =
+    useState<DocumentVersionComparisonResponse | null>(null);
+  const [isComparingVersions, setIsComparingVersions] = useState<boolean>(false);
+  const [versionCompareError, setVersionCompareError] = useState<string | null>(
+    null
   );
 
   useEffect(() => {
     setActiveViewMode(mode);
   }, [mode]);
+
+  useEffect(() => {
+    if (documents.length === 0) {
+      setBaseVersionDocId('');
+      setTargetVersionDocId('');
+      return;
+    }
+
+    const { baseId, targetId } = pickDefaultVersionPair(documents);
+
+    setBaseVersionDocId((prev) =>
+      prev && documents.some((doc) => doc.id === prev) ? prev : baseId
+    );
+    setTargetVersionDocId((prev) =>
+      prev && documents.some((doc) => doc.id === prev) ? prev : targetId
+    );
+  }, [documents]);
 
   useEffect(() => {
     if (selectableDocuments.length === 0) return;
@@ -322,6 +353,43 @@ export const ComparisonViewer: React.FC<ComparisonViewerProps> = ({
     }
   };
 
+  const handleRunVersionComparison = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!baseVersionDocId || !targetVersionDocId) {
+      setVersionCompareError('Select both a base PDF and a target PDF to compare.');
+      return;
+    }
+    if (baseVersionDocId === targetVersionDocId) {
+      setVersionCompareError('Select two different PDFs to compare indexed passages.');
+      return;
+    }
+
+    setIsComparingVersions(true);
+    setVersionCompareError(null);
+    try {
+      const result = await stasisApi.compareDocumentVersions({
+        baseDocumentId: baseVersionDocId,
+        targetDocumentId: targetVersionDocId,
+        includeUnchanged: includeUnchangedPassages,
+      });
+      setVersionComparison(result);
+      setVersionDiffFilter('all');
+    } catch (err) {
+      setVersionCompareError(
+        err instanceof Error
+          ? err.message
+          : 'Document version comparison request failed.'
+      );
+    } finally {
+      setIsComparingVersions(false);
+    }
+  };
+
+  const filteredVersionChanges = (versionComparison?.changes || []).filter((item) => {
+    if (versionDiffFilter === 'all') return true;
+    return item.changeType === versionDiffFilter;
+  });
+
   const getStatusColor = (label: LegalFinding['outputLabel']) => {
     switch (label) {
       case 'Potential contradiction detected':
@@ -477,26 +545,34 @@ export const ComparisonViewer: React.FC<ComparisonViewerProps> = ({
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <h1 className="heading-4 text-[var(--text-primary)]">
-              {activeViewMode === 'findings' ? 'Findings' : 'Comparison'}
+              {activeViewMode === 'findings'
+                ? 'Findings'
+                : activeViewMode === 'versions'
+                  ? 'Document Version Diff'
+                  : 'Comparison'}
             </h1>
             <p className="body-6 text-[var(--text-secondary)] mt-0.5">
-              Compare two provisions by semantic link, legal authority, and effective date.
+              {activeViewMode === 'versions'
+                ? 'Compare indexed passages between document versions or any two uploaded PDFs.'
+                : 'Compare two provisions by semantic link, legal authority, and effective date.'}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 shrink-0 self-start sm:self-auto">
-            <button
-              type="button"
-              onClick={() => setShowSamples((prev) => !prev)}
-              className={`button-xsm py-1.5 px-2.5 rounded-lg border cursor-pointer ${
-                showSamples
-                  ? 'bg-[var(--surface-card-elevated)] border-[var(--border-sand)] text-[var(--text-primary)]'
-                  : 'bg-[var(--surface-card)] border-[var(--border-card)] text-[var(--text-secondary)]'
-              }`}
-            >
-              {showSamples
-                ? 'Hide sample comparisons'
-                : `Sample pairs (${sampleFindings.length})`}
-            </button>
+            {activeViewMode !== 'versions' && (
+              <button
+                type="button"
+                onClick={() => setShowSamples((prev) => !prev)}
+                className={`button-xsm py-1.5 px-2.5 rounded-lg border cursor-pointer ${
+                  showSamples
+                    ? 'bg-[var(--surface-card-elevated)] border-[var(--border-sand)] text-[var(--text-primary)]'
+                    : 'bg-[var(--surface-card)] border-[var(--border-card)] text-[var(--text-secondary)]'
+                }`}
+              >
+                {showSamples
+                  ? 'Hide sample comparisons'
+                  : `Sample pairs (${sampleFindings.length})`}
+              </button>
+            )}
             <div className="flex items-center gap-1 p-1 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-lg">
               <button
                 type="button"
@@ -508,6 +584,17 @@ export const ComparisonViewer: React.FC<ComparisonViewerProps> = ({
                 }`}
               >
                 Compare
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveViewMode('versions')}
+                className={`button-xsm py-1 px-2.5 rounded-md cursor-pointer whitespace-nowrap ${
+                  activeViewMode === 'versions'
+                    ? 'bg-[var(--action-primary)] text-[var(--text-on-dark)]'
+                    : 'text-[var(--text-secondary)]'
+                }`}
+              >
+                Version Diff
               </button>
               <button
                 type="button"
@@ -524,44 +611,409 @@ export const ComparisonViewer: React.FC<ComparisonViewerProps> = ({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1 p-1 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-lg w-fit">
-          {[
-            { id: 'ALL', label: `All (${visibleFindings.length})` },
-            {
-              id: 'Potential contradiction detected',
-              label: 'Contradiction',
-            },
-            {
-              id: 'Possible contradiction; legal context required',
-              label: 'Context required',
-            },
-            {
-              id: 'No contradiction established',
-              label: 'Aligned',
-            },
-            { id: 'Insufficient evidence', label: 'Insufficient evidence' },
-          ].map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => {
-                setSelectedFilter(tab.id);
-                const firstMatch = visibleFindings.find(
-                  (f) => tab.id === 'ALL' || f.outputLabel === tab.id
-                );
-                if (firstMatch) setSelectedFindingId(firstMatch.id);
-              }}
-              className={`button-xsm py-1.5 px-2.5 rounded-md whitespace-nowrap shrink-0 cursor-pointer ${
-                selectedFilter === tab.id
-                  ? 'bg-[var(--surface-card-elevated)] text-[var(--text-primary)] border border-[var(--border-sand)]'
-                  : 'text-[var(--text-secondary)] hover:bg-[var(--surface-card-inset)]'
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
+        {activeViewMode !== 'versions' && (
+          <div className="flex flex-wrap items-center gap-1 p-1 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-lg w-fit">
+            {[
+              { id: 'ALL', label: `All (${visibleFindings.length})` },
+              {
+                id: 'Potential contradiction detected',
+                label: 'Contradiction',
+              },
+              {
+                id: 'Possible contradiction; legal context required',
+                label: 'Context required',
+              },
+              {
+                id: 'No contradiction established',
+                label: 'Aligned',
+              },
+              { id: 'Insufficient evidence', label: 'Insufficient evidence' },
+            ].map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => {
+                  setSelectedFilter(tab.id);
+                  const firstMatch = visibleFindings.find(
+                    (f) => tab.id === 'ALL' || f.outputLabel === tab.id
+                  );
+                  if (firstMatch) setSelectedFindingId(firstMatch.id);
+                }}
+                className={`button-xsm py-1.5 px-2.5 rounded-md whitespace-nowrap shrink-0 cursor-pointer ${
+                  selectedFilter === tab.id
+                    ? 'bg-[var(--surface-card-elevated)] text-[var(--text-primary)] border border-[var(--border-sand)]'
+                    : 'text-[var(--text-secondary)] hover:bg-[var(--surface-card-inset)]'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
+
+      {/* Indexed Document Version Diff */}
+      {activeViewMode === 'versions' && (
+        <div className="space-y-5">
+          {documents.length < 2 ? (
+            <WorkspaceEmptyState
+              title="Upload two PDFs to compare versions"
+              description={
+                documents.length === 1
+                  ? `"${documents[0].title}" is currently the only indexed PDF. Upload a revised version or a second document to inspect passage additions, removals, and modifications.`
+                  : 'Upload at least two PDF documents in the Documents tab to run deterministic passage-level comparisons.'
+              }
+              actionLabel="Compare provisions instead"
+              onAction={() => setActiveViewMode('comparison')}
+            />
+          ) : (
+            <form
+              onSubmit={handleRunVersionComparison}
+              className="p-5 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-xl space-y-4"
+            >
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[var(--border-subtle)]">
+                <div>
+                  <h2 className="title-3 text-[var(--text-primary)]">
+                    Select indexed PDFs
+                  </h2>
+                  <p className="caption-4 text-[var(--text-secondary)] mt-0.5">
+                    Compares persisted PostgreSQL passages verbatim across versions or distinct documents.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-3">
+                  <label className="inline-flex items-center gap-1.5 caption-4 text-[var(--text-secondary)] cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={includeUnchangedPassages}
+                      onChange={(e) => setIncludeUnchangedPassages(e.target.checked)}
+                      className="rounded border-[var(--border-card)] accent-[var(--action-primary)]"
+                    />
+                    <span>Include unchanged</span>
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBaseVersionDocId(targetVersionDocId);
+                      setTargetVersionDocId(baseVersionDocId);
+                    }}
+                    disabled={!baseVersionDocId || !targetVersionDocId}
+                    className="button-xsm py-2 px-3 bg-[var(--surface-card-inset)] border border-[var(--border-card)] rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-50 cursor-pointer"
+                  >
+                    Swap
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={
+                      isComparingVersions ||
+                      !baseVersionDocId ||
+                      !targetVersionDocId ||
+                      baseVersionDocId === targetVersionDocId
+                    }
+                    className="button-xsm py-2 px-3.5 text-[var(--text-on-dark)] bg-[var(--action-primary)] hover:bg-[var(--surface-forest-elevated)] disabled:opacity-50 rounded-lg cursor-pointer whitespace-nowrap"
+                  >
+                    {isComparingVersions ? 'Comparing PDFs...' : 'Compare Versions'}
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                <div className="p-4 bg-[var(--surface-card-inset)] border border-[var(--border-subtle)] rounded-2xl space-y-2">
+                  <label
+                    htmlFor="version-base-select"
+                    className="block caption-3 font-mono text-[var(--text-metadata)]"
+                  >
+                    BASE DOCUMENT
+                  </label>
+                  <select
+                    id="version-base-select"
+                    value={baseVersionDocId}
+                    onChange={(e) => setBaseVersionDocId(e.target.value)}
+                    className="w-full py-2 px-3 caption-2 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-lg text-[var(--text-primary)]"
+                  >
+                    {documents.map((doc) => (
+                      <option key={doc.id} value={doc.id}>
+                        {doc.title}
+                        {doc.version && doc.version !== 'Indexed PDF'
+                          ? ` (${doc.version})`
+                          : ''}
+                        {` · ${doc.pageCount} pp`}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="p-4 bg-[var(--surface-card-inset)] border border-[var(--border-subtle)] rounded-2xl space-y-2">
+                  <label
+                    htmlFor="version-target-select"
+                    className="block caption-3 font-mono text-[var(--text-metadata)]"
+                  >
+                    TARGET DOCUMENT
+                  </label>
+                  <select
+                    id="version-target-select"
+                    value={targetVersionDocId}
+                    onChange={(e) => setTargetVersionDocId(e.target.value)}
+                    className="w-full py-2 px-3 caption-2 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-lg text-[var(--text-primary)]"
+                  >
+                    {documents.map((doc) => (
+                      <option key={doc.id} value={doc.id}>
+                        {doc.title}
+                        {doc.version && doc.version !== 'Indexed PDF'
+                          ? ` (${doc.version})`
+                          : ''}
+                        {` · ${doc.pageCount} pp`}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {versionCompareError && (
+                <div
+                  role="alert"
+                  className="p-3 rounded-xl bg-[var(--surface-card-inset)] border border-[var(--border-sand)] flex items-center gap-2 caption-2 text-[var(--text-alert)]"
+                >
+                  <WarningCircle size={16} className="shrink-0" />
+                  <span>{versionCompareError}</span>
+                </div>
+              )}
+            </form>
+          )}
+
+          {isComparingVersions && <WorkspaceSkeleton variant="comparison" />}
+
+          {!isComparingVersions && versionComparison && (
+            <div className="space-y-4">
+              <div className="p-5 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-xl space-y-4">
+                <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pb-3 border-b border-[var(--border-subtle)]">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span
+                      className={`px-2.5 py-1 rounded-md caption-4 font-mono ${
+                        versionComparison.relationship === 'same_family'
+                          ? 'bg-[var(--action-primary)] text-[var(--text-on-dark)]'
+                          : 'bg-[var(--surface-card-inset)] text-[var(--text-secondary)] border border-[var(--border-card)]'
+                      }`}
+                    >
+                      {versionComparison.relationship === 'same_family'
+                        ? `Same document family${
+                            versionComparison.documentFamily
+                              ? ` · ${versionComparison.documentFamily}`
+                              : ''
+                          }`
+                        : 'Cross-document comparison'}
+                    </span>
+                    <span className="caption-4 font-mono text-[var(--text-muted)]">
+                      Thresholds: Seq ≥{' '}
+                      {Math.round(
+                        versionComparison.similarityThresholds.sequenceRatio * 100
+                      )}
+                      % · Jaccard ≥{' '}
+                      {Math.round(
+                        versionComparison.similarityThresholds.tokenJaccard * 100
+                      )}
+                      %
+                    </span>
+                  </div>
+                  <div className="caption-4 font-mono text-[var(--text-secondary)] flex flex-wrap items-center gap-1.5 min-w-0">
+                    <span className="truncate max-w-[240px]" title={versionComparison.baseDocument.title}>
+                      {versionComparison.baseDocument.title}
+                    </span>
+                    <span className="text-[var(--text-metadata)]">
+                      ({versionComparison.baseDocument.version_label || 'Indexed PDF'})
+                    </span>
+                    <ArrowRight size={13} className="shrink-0 text-[var(--text-muted)]" />
+                    <span className="truncate max-w-[240px]" title={versionComparison.targetDocument.title}>
+                      {versionComparison.targetDocument.title}
+                    </span>
+                    <span className="text-[var(--text-metadata)]">
+                      ({versionComparison.targetDocument.version_label || 'Indexed PDF'})
+                    </span>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  <div className="p-3 bg-[var(--surface-card-inset)] border border-[var(--border-subtle)] rounded-xl">
+                    <div className="caption-4 font-mono text-[var(--text-muted)]">
+                      MODIFIED
+                    </div>
+                    <div className="title-2 font-mono text-[var(--text-primary)] mt-1">
+                      {versionComparison.summary.modifiedCount}
+                    </div>
+                  </div>
+                  <div className="p-3 bg-[var(--surface-card-inset)] border border-[var(--border-subtle)] rounded-xl">
+                    <div className="caption-4 font-mono text-[var(--text-muted)]">
+                      ADDED
+                    </div>
+                    <div className="title-2 font-mono text-[var(--text-metadata)] mt-1">
+                      {versionComparison.summary.addedCount}
+                    </div>
+                  </div>
+                  <div className="p-3 bg-[var(--surface-card-inset)] border border-[var(--border-subtle)] rounded-xl">
+                    <div className="caption-4 font-mono text-[var(--text-muted)]">
+                      REMOVED
+                    </div>
+                    <div className="title-2 font-mono text-[var(--text-alert)] mt-1">
+                      {versionComparison.summary.removedCount}
+                    </div>
+                  </div>
+                  <div className="p-3 bg-[var(--surface-card-inset)] border border-[var(--border-subtle)] rounded-xl">
+                    <div className="caption-4 font-mono text-[var(--text-muted)]">
+                      UNCHANGED
+                    </div>
+                    <div className="title-2 font-mono text-[var(--text-secondary)] mt-1">
+                      {versionComparison.summary.unchangedCount}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1 p-1 bg-[var(--surface-card-inset)] border border-[var(--border-subtle)] rounded-lg w-fit">
+                  {(
+                    [
+                      {
+                        id: 'all',
+                        label: `All (${versionComparison.changes.length})`,
+                      },
+                      {
+                        id: 'modified',
+                        label: `Modified (${versionComparison.summary.modifiedCount})`,
+                      },
+                      {
+                        id: 'added',
+                        label: `Added (${versionComparison.summary.addedCount})`,
+                      },
+                      {
+                        id: 'removed',
+                        label: `Removed (${versionComparison.summary.removedCount})`,
+                      },
+                      ...(includeUnchangedPassages
+                        ? [
+                            {
+                              id: 'unchanged' as const,
+                              label: `Unchanged (${versionComparison.summary.unchangedCount})`,
+                            },
+                          ]
+                        : []),
+                    ] as const
+                  ).map((tab) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setVersionDiffFilter(tab.id)}
+                      className={`button-xsm py-1 px-2.5 rounded-md cursor-pointer ${
+                        versionDiffFilter === tab.id
+                          ? 'bg-[var(--surface-card)] text-[var(--text-primary)] border border-[var(--border-sand)]'
+                          : 'text-[var(--text-secondary)]'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {filteredVersionChanges.length === 0 ? (
+                <div className="p-6 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-xl text-center space-y-1">
+                  <div className="title-4 text-[var(--text-primary)]">
+                    No passage changes in this view
+                  </div>
+                  <p className="caption-3 text-[var(--text-secondary)]">
+                    {versionComparison.summary.unchangedCount > 0
+                      ? `${versionComparison.summary.unchangedCount} indexed passages match verbatim across both PDFs.`
+                      : 'No passages matched the active change filter.'}
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {filteredVersionChanges.map((change, index) => {
+                    const primaryRef = change.targetPassage || change.basePassage;
+                    return (
+                      <div
+                        key={`${change.changeType}-${change.basePassage?.chunkId || 'none'}-${change.targetPassage?.chunkId || 'none'}-${index}`}
+                        className="p-4 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-xl space-y-3"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[var(--border-subtle)]">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span
+                              className={`px-2 py-0.5 rounded caption-4 font-mono uppercase ${
+                                change.changeType === 'modified'
+                                  ? 'bg-[var(--surface-card-elevated)] text-[var(--text-primary)] border border-[var(--border-sand)]'
+                                  : change.changeType === 'added'
+                                    ? 'bg-[var(--action-primary)] text-[var(--text-on-dark)]'
+                                    : change.changeType === 'removed'
+                                      ? 'bg-[var(--surface-card-inset)] text-[var(--text-alert)] border border-[var(--border-sand)]'
+                                      : 'bg-[var(--surface-card-inset)] text-[var(--text-muted)] border border-[var(--border-subtle)]'
+                              }`}
+                            >
+                              {change.changeType}
+                            </span>
+                            {change.reordered && (
+                              <span className="px-2 py-0.5 rounded caption-4 font-mono bg-[var(--surface-card-elevated)] text-[var(--text-primary)] border border-[var(--border-sand)]">
+                                Reordered
+                              </span>
+                            )}
+                            {change.similarity !== null && (
+                              <span className="caption-4 font-mono text-[var(--text-muted)]">
+                                Similarity {Math.round(change.similarity * 100)}%
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2 caption-4 font-mono text-[var(--text-metadata)]">
+                            {change.basePassage && (
+                              <span>
+                                Base: {change.basePassage.sectionReference} · p.{' '}
+                                {change.basePassage.pageNumber} ·{' '}
+                                {change.basePassage.chunkId.slice(0, 8)}
+                              </span>
+                            )}
+                            {change.basePassage && change.targetPassage && (
+                              <span className="text-[var(--text-muted)]">→</span>
+                            )}
+                            {change.targetPassage && (
+                              <span>
+                                Target: {change.targetPassage.sectionReference} · p.{' '}
+                                {change.targetPassage.pageNumber} ·{' '}
+                                {change.targetPassage.chunkId.slice(0, 8)}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="p-3.5 bg-[var(--surface-card-inset)] border border-[var(--border-subtle)] rounded-lg body-4 leading-relaxed text-[var(--text-primary)] whitespace-pre-wrap break-words">
+                          {change.changeType === 'modified' &&
+                          change.diffSegments.length > 0 ? (
+                            change.diffSegments.map((seg, segIdx) =>
+                              seg.kind === 'equal' ? (
+                                <span key={segIdx}>{seg.text}</span>
+                              ) : seg.kind === 'remove' ? (
+                                <del
+                                  key={segIdx}
+                                  className="bg-[var(--text-alert)]/12 text-[var(--text-alert)] line-through px-0.5 rounded"
+                                >
+                                  {seg.text}
+                                </del>
+                              ) : (
+                                <ins
+                                  key={segIdx}
+                                  className="bg-[var(--action-primary)]/15 text-[var(--text-primary)] no-underline border-b-2 border-[var(--action-primary)] px-0.5 rounded"
+                                >
+                                  {seg.text}
+                                </ins>
+                              )
+                            )
+                          ) : (
+                            <span>{primaryRef?.content || ''}</span>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Provision Comparison Form */}
       {activeViewMode === 'comparison' && (
@@ -614,9 +1066,13 @@ export const ComparisonViewer: React.FC<ComparisonViewerProps> = ({
         </form>
       )}
 
-      {isComparing && <WorkspaceSkeleton variant="comparison" />}
+      {activeViewMode !== 'versions' && isComparing && (
+        <WorkspaceSkeleton variant="comparison" />
+      )}
 
-      {!isComparing && filteredFindings.length === 0 ? (
+      {activeViewMode !== 'versions' &&
+      !isComparing &&
+      filteredFindings.length === 0 ? (
         <WorkspaceEmptyState
           title={
             visibleFindings.length === 0
@@ -641,11 +1097,13 @@ export const ComparisonViewer: React.FC<ComparisonViewerProps> = ({
             }
           }}
         />
-      ) : !isComparing && activeViewMode === 'findings' ? (
+      ) : activeViewMode !== 'versions' &&
+        !isComparing &&
+        activeViewMode === 'findings' ? (
         <div className="space-y-4">
           {filteredFindings.map((item) => {
-            const verA = getDocumentVersionById(item.documentA.docId);
-            const verB = getDocumentVersionById(item.documentB.docId);
+            const verA = getDocumentVersionById(item.documentA.docId, documents);
+            const verB = getDocumentVersionById(item.documentB.docId, documents);
             const isLive = item.id.startsWith('LIVE-');
             return (
               <div
@@ -727,7 +1185,8 @@ export const ComparisonViewer: React.FC<ComparisonViewerProps> = ({
           })}
         </div>
       ) : (
-        !isComparing && (
+        !isComparing &&
+        activeViewMode !== 'versions' && (
           <>
             {/* Finding Selector Strip */}
             <div className="grid grid-cols-1 md:grid-cols-5 gap-3">
@@ -769,10 +1228,12 @@ export const ComparisonViewer: React.FC<ComparisonViewerProps> = ({
             {activeFinding &&
               (() => {
                 const verA = getDocumentVersionById(
-                  activeFinding.documentA.docId
+                  activeFinding.documentA.docId,
+                  documents
                 );
                 const verB = getDocumentVersionById(
-                  activeFinding.documentB.docId
+                  activeFinding.documentB.docId,
+                  documents
                 );
                 const isLive = activeFinding.id.startsWith('LIVE-');
                 return (

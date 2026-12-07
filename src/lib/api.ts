@@ -67,6 +67,59 @@ export interface AgentWorkflowResponse {
   };
 }
 
+export interface DocumentComparisonRequest {
+  baseDocumentId: string;
+  targetDocumentId: string;
+  includeUnchanged?: boolean;
+}
+
+export interface DocumentPassageRef {
+  chunkId: string;
+  pageNumber: number;
+  sectionReference: string;
+  content: string;
+}
+
+export interface PassageDiffSegment {
+  kind: 'equal' | 'remove' | 'add';
+  text: string;
+}
+
+export interface PassageDiffRecord {
+  changeType: 'modified' | 'added' | 'removed' | 'unchanged';
+  similarity: number | null;
+  reordered: boolean;
+  basePassage: DocumentPassageRef | null;
+  targetPassage: DocumentPassageRef | null;
+  diffSegments: PassageDiffSegment[];
+}
+
+export interface DocumentComparisonSummary {
+  totalBaseChunks: number;
+  totalTargetChunks: number;
+  unchangedCount: number;
+  modifiedCount: number;
+  addedCount: number;
+  removedCount: number;
+}
+
+export interface SimilarityThresholdsRecord {
+  sequenceRatio: number;
+  tokenJaccard: number;
+  sameSectionSequenceRatio: number;
+  sameSectionTokenJaccard: number;
+}
+
+export interface DocumentVersionComparisonResponse {
+  baseDocument: StoredDocument;
+  targetDocument: StoredDocument;
+  relationship: 'same_family' | 'cross_document';
+  documentFamily: string | null;
+  similarityThresholds: SimilarityThresholdsRecord;
+  summary: DocumentComparisonSummary;
+  changes: PassageDiffRecord[];
+}
+
 export interface ClaimExtractionResponse {
   subject: string;
   action: string;
@@ -106,6 +159,11 @@ export interface StoredDocument {
   effective_from: string | null;
   effective_until: string | null;
   created_at: string;
+  document_family?: string | null;
+  version_label?: string | null;
+  version_number?: number | null;
+  total_versions?: number | null;
+  previous_version_id?: string | null;
   chunks?: {
     id: string;
     page_number: number;
@@ -308,6 +366,13 @@ export const stasisApi = {
     return postJson<FindingComparisonResponse>('findings/compare', input);
   },
 
+  compareDocumentVersions(input: DocumentComparisonRequest) {
+    return postJson<DocumentVersionComparisonResponse>(
+      'documents/compare',
+      input
+    );
+  },
+
   probeHealth(target: 'root' | 'v1') {
     const url =
       target === 'root' ? `${ROOT_API_URL}/health` : `${API_BASE_URL}/health`;
@@ -397,7 +462,11 @@ export function toLegalDocument(stored: StoredDocument): LegalDocument {
     publicationDate: stored.publication_date,
     commencementDate: stored.commencement_date,
     effectivePeriod: dateRange,
-    version: 'Uploaded source',
+    version: stored.version_label || 'Indexed PDF',
+    documentFamily: stored.document_family ?? null,
+    versionNumber: stored.version_number ?? null,
+    totalVersions: stored.total_versions ?? null,
+    previousVersionId: stored.previous_version_id ?? null,
     checksum: `sha256:${stored.sha256_checksum}`,
     pageCount: stored.page_count,
     language: 'Not detected',
@@ -414,4 +483,57 @@ export function toLegalDocument(stored: StoredDocument): LegalDocument {
       status: 'Unknown',
     })),
   };
+}
+
+export interface DocumentComparisonRequest {
+  baseDocumentId: string;
+  targetDocumentId: string;
+  includeUnchanged?: boolean;
+}
+
+export interface DocumentPassageRef {
+  chunkId: string;
+  pageNumber: number;
+  sectionReference: string;
+  content: string;
+}
+
+export interface PassageDiffSegment {
+  kind: 'equal' | 'remove' | 'add';
+  text: string;
+}
+
+export interface PassageDiffRecord {
+  changeType: 'modified' | 'added' | 'removed' | 'unchanged';
+  similarity: number | null;
+  reordered: boolean;
+  basePassage: DocumentPassageRef | null;
+  targetPassage: DocumentPassageRef | null;
+  diffSegments: PassageDiffSegment[];
+}
+
+export interface DocumentComparisonSummary {
+  totalBaseChunks: number;
+  totalTargetChunks: number;
+  unchangedCount: number;
+  modifiedCount: number;
+  addedCount: number;
+  removedCount: number;
+}
+
+export interface SimilarityThresholdsRecord {
+  sequenceRatio: number;
+  tokenJaccard: number;
+  sameSectionSequenceRatio: number;
+  sameSectionTokenJaccard: number;
+}
+
+export interface DocumentVersionComparisonResponse {
+  baseDocument: StoredDocument;
+  targetDocument: StoredDocument;
+  relationship: 'same_family' | 'cross_document';
+  documentFamily: string | null;
+  similarityThresholds: SimilarityThresholdsRecord;
+  summary: DocumentComparisonSummary;
+  changes: PassageDiffRecord[];
 }

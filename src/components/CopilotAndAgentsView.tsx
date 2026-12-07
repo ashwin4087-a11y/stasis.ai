@@ -962,7 +962,8 @@ export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
                               <div className="flex flex-wrap gap-1.5 pt-1">
                                 {ex.citations.map((cit, i) => {
                                   const verInfo = getDocumentVersionById(
-                                    cit.documentId
+                                    cit.documentId,
+                                    documents
                                   );
                                   const isSelectedCit =
                                     selectedCitation?.documentId === cit.documentId &&
@@ -1124,7 +1125,8 @@ export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
               {selectedCitation &&
                 (() => {
                   const verInfo = getDocumentVersionById(
-                    selectedCitation.documentId
+                    selectedCitation.documentId,
+                    documents
                   );
                   const matchedDoc = documents.find(
                     (doc) => doc.id === selectedCitation.documentId
@@ -1381,7 +1383,10 @@ export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
                   <div className="space-y-2 pt-1">
                     {agentTrace.researchAgent.retrievedProvisions.map(
                       (p, i) => {
-                        const verInfo = getDocumentVersionById(p.docId);
+                        const verInfo = getDocumentVersionById(
+                          p.docId,
+                          documents
+                        );
                         return (
                           <div
                             key={i}

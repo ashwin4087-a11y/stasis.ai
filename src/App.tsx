@@ -112,27 +112,31 @@ export default function App() {
     }
   }, [collections]);
 
+  const syncLiveDocuments = async () => {
+    const response = await stasisApi.listDocuments();
+    if (!Array.isArray(response.items)) {
+      return;
+    }
+    const persisted = response.items.map(toLegalDocument);
+    setLiveDocuments((prev) => {
+      const prevById = new Map(prev.map((doc) => [doc.id, doc]));
+      return persisted.map((doc) => {
+        const existing = prevById.get(doc.id);
+        if (existing && existing.provisions.length > 0 && doc.provisions.length === 0) {
+          return { ...doc, provisions: existing.provisions };
+        }
+        return doc;
+      });
+    });
+  };
+
   useEffect(() => {
     let active = true;
     void (async () => {
       try {
-        const response = await stasisApi.listDocuments();
+        await syncLiveDocuments();
         if (!active) return;
         setBackendLoadError(null);
-        if (!Array.isArray(response.items)) {
-          return;
-        }
-        const persisted = response.items.map(toLegalDocument);
-        setLiveDocuments((prev) => {
-          const prevById = new Map(prev.map((doc) => [doc.id, doc]));
-          return persisted.map((doc) => {
-            const existing = prevById.get(doc.id);
-            if (existing && existing.provisions.length > 0 && doc.provisions.length === 0) {
-              return { ...doc, provisions: existing.provisions };
-            }
-            return doc;
-          });
-        });
       } catch (err) {
         if (!active) return;
         setBackendLoadError(
@@ -186,6 +190,7 @@ export default function App() {
         ...prev.filter((document) => document.id !== newDoc.id),
       ];
     });
+    void syncLiveDocuments().catch(() => {});
   };
 
   const handleAddFinding = (newFinding: LegalFinding) => {
@@ -201,6 +206,7 @@ export default function App() {
     setLiveDocuments((prev) =>
       prev.filter((document) => document.id !== documentId)
     );
+    void syncLiveDocuments().catch(() => {});
     setCollections((prev) =>
       pruneDeletedDocumentFromCollections(prev, documentId)
     );
