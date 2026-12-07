@@ -285,3 +285,75 @@ def test_app_lifespan_disposes_database_engine_on_shutdown(monkeypatch) -> None:
 
     asyncio.run(_run_lifespan())
     assert disposed == [True]
+
+
+def test_copilot_invalid_ollama_url_maps_to_sanitized_503(
+    client, monkeypatch
+) -> None:
+    from datetime import date
+
+    from app.core.config import settings
+    from app.services import copilot
+    from app.services.llm_service import OllamaLLMService
+    from app.services.retrieval import RetrievedPassage
+
+    _test_client, _mock_service = client
+    app.dependency_overrides[get_ollama_service] = lambda: OllamaLLMService()
+    app.dependency_overrides[get_db] = lambda: None
+    monkeypatch.setattr(settings, "OLLAMA_BASE_URL", "localhost:11434")
+    monkeypatch.setattr(
+        copilot,
+        "search_hybrid",
+        lambda *_args, **_kwargs: [
+            RetrievedPassage(
+                document_id="DOC-A",
+                document_title="Act A",
+                jurisdiction="Central",
+                page_number=1,
+                section_reference="Section 1",
+                content="Every employer shall maintain records.",
+                source_page_text="Every employer shall maintain records.",
+                relevance_score=0.9,
+                publication_date=None,
+                commencement_date=None,
+                effective_from=date(2020, 1, 1),
+                effective_until=None,
+            )
+        ],
+    )
+
+    resp = _test_client.post(
+        "/api/v1/copilot/",
+        json={"query": "What must employers maintain?"},
+    )
+    assert resp.status_code == 503
+    assert resp.json() == {"detail": "A required backend service configuration is missing."}
+    assert "localhost:11434" not in resp.text
+
+
+@pytest.mark.parametrize(
+    ("error", "expected_status", "expected_detail"),
+    [
+        (OllamaTimeoutError("secret timeout"), 504, "Local model inference timed out."),
+        (OllamaUnavailableError("secret host"), 503, "Local model service is unavailable."),
+        (OllamaProviderError("secret upstream"), 502, "Local model inference failed."),
+    ],
+)
+def test_app_exception_handlers_sanitize_unhandled_ollama_errors(
+    error: Exception, expected_status: int, expected_detail: str
+) -> None:
+    from app.core.config import Settings
+    from app.main import create_app
+
+    registered_app = create_app(Settings(_env_file=None))
+
+    @registered_app.get("/_test/ollama-err")
+    async def _raise_ollama():
+        raise error
+
+    with TestClient(registered_app, raise_server_exceptions=False) as err_client:
+        resp = err_client.get("/_test/ollama-err")
+
+    assert resp.status_code == expected_status
+    assert resp.json() == {"detail": expected_detail}
+    assert "secret" not in resp.text

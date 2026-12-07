@@ -5,6 +5,7 @@ _WORD_SPAN_PATTERN = re.compile(r"[A-Za-z0-9]+(?:'[A-Za-z]+)?")
 _NUMBER_PATTERN = re.compile(r"\d+(?:\.\d+)?")
 _COMMA_NUMBER_PATTERN = re.compile(r"(?<=\d),(?=\d{3}(?!\d))")
 _SENTENCE_SPLIT_PATTERN = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9\"(\[])")
+_ELLIPSIS_SPLIT_PATTERN = re.compile(r"\s*(?:\u2026|\.\.\.)\s*")
 _NEGATION_TOKENS = frozenset(
     {
         "not",
@@ -53,7 +54,13 @@ _CHAR_NORMALIZATIONS: dict[str, str] = {
     "\u201d": '"',
     "\u2013": "-",
     "\u2014": "-",
+    "\u2010": "-",
+    "\u2011": "-",
     "\u2212": "-",
+    "\u03f5": "\u03b5",
+    "\u03d5": "\u03c6",
+    "\u2219": "\u00b7",
+    "\u22c5": "\u00b7",
 }
 
 
@@ -240,12 +247,35 @@ def extract_supporting_verbatim_span(
     if direct is not None:
         return direct
 
-    # Recover a complete leading sentence when an LLM quote clipped near schema maxLength (300 chars).
+    # Recover leading complete sentence(s) when an LLM quote clips near schema maxLength (300 chars).
     quote_sentences = _sentence_spans(candidate_quote)
     if len(quote_sentences) >= 2 and quote_sentences[0].endswith((".", "!", "?")):
         first_sent_match = find_verbatim_source_match(source_text, quote_sentences[0])
-        if first_sent_match is not None and _guards_pass(candidate_quote, first_sent_match):
-            return first_sent_match
+        if first_sent_match is not None:
+            if _guards_pass(candidate_quote, first_sent_match):
+                return first_sent_match
+            tail_words = [
+                m.group(0)
+                for m in _WORD_SPAN_PATTERN.finditer(quote_sentences[-1])
+            ]
+            clipped_near_limit = len(candidate_quote) >= 200 and not candidate_quote.rstrip().endswith(
+                (".", "!", "?", '"', ")")
+            )
+            if clipped_near_limit and len(tail_words) >= 4:
+                tail_prefix = " ".join(tail_words[:4])
+                after_idx = source_text.find(first_sent_match)
+                if after_idx != -1:
+                    following = source_text[after_idx + len(first_sent_match) :]
+                    if (
+                        find_verbatim_source_match(following, tail_prefix) is not None
+                        or re.search(
+                            r"\s+".join(re.escape(w) for w in tail_words[:4]),
+                            following,
+                            re.IGNORECASE,
+                        )
+                        is not None
+                    ):
+                        return first_sent_match
 
     src_tokens = [
         (m.group(0).lower(), m.start(), m.end())
@@ -328,3 +358,73 @@ def extract_supporting_verbatim_span(
             best_rank = rank
             best_window = window
     return best_window
+
+
+def extract_verified_segments(
+    passage_text: str, page_text: str, candidate_quote: str
+) -> list[str] | None:
+    """Recover contiguous verbatim spans when a quote joins multiple sentences or ellipses."""
+    if not passage_text.strip() or not page_text.strip() or not candidate_quote.strip():
+        return None
+
+    ellipsis_parts = [
+        part.strip()
+        for part in _ELLIPSIS_SPLIT_PATTERN.split(candidate_quote)
+        if part.strip()
+    ]
+    segments: list[str] = []
+    for part in ellipsis_parts:
+        sub_sentences = _sentence_spans(part)
+        if sub_sentences:
+            segments.extend(sub_sentences)
+        else:
+            segments.append(part)
+
+    if len(segments) < 2:
+        return None
+
+    verified: list[str] = []
+    seen: set[str] = set()
+    for segment in segments:
+        if len(_token_source_words(segment)) < 3:
+            return None
+        passage_match = find_verbatim_source_match(passage_text, segment)
+        if passage_match is None:
+            passage_match = extract_supporting_verbatim_span(passage_text, segment)
+        if passage_match is None:
+            return None
+        page_match = find_verbatim_source_match(page_text, passage_match)
+        if page_match is None or not _guards_pass(segment, page_match):
+            return None
+        if page_match not in seen:
+            seen.add(page_match)
+            verified.append(page_match)
+
+    if not verified or not _guards_pass(candidate_quote, " ".join(verified)):
+        return None
+    return verified
+
+
+def has_integrity_conflict(source_text: str, candidate_quote: str) -> bool:
+    """Return True when candidate_quote alters numbers/negations or loops tokens vs source_text."""
+    q_tokens = _token_source_words(candidate_quote)
+    if len(q_tokens) >= 12 and len(set(q_tokens)) / len(q_tokens) < 0.45:
+        return True
+    if not _numbers(candidate_quote).issubset(_numbers(source_text)):
+        return True
+    quote_negs = _negations(candidate_quote)
+    source_negs = _negations(source_text)
+    if not quote_negs.issubset(source_negs):
+        return True
+
+    q_content = _content_tokens(candidate_quote)
+    if len(q_content) >= 4 and source_negs:
+        for sentence in _sentence_spans(source_text):
+            sent_negs = _negations(sentence)
+            if not sent_negs:
+                continue
+            sent_content = _content_tokens(sentence)
+            if sent_content and len(q_content & sent_content) / len(q_content) >= 0.55:
+                if quote_negs != sent_negs:
+                    return True
+    return False

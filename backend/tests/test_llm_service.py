@@ -213,3 +213,22 @@ def test_generate_json_propagates_timeout_and_unavailable_errors() -> None:
             response_model=_SampleOutput,
             service=unavailable_service,
         )
+
+
+@pytest.mark.parametrize(
+    "invalid_url",
+    ["localhost:11434", "ftp://ollama.test:11434", "http://"],
+)
+def test_generate_rejects_invalid_ollama_base_url_as_configuration_error(
+    invalid_url: str,
+) -> None:
+    service = make_service(
+        lambda _req: httpx.Response(200, json={"response": "unused"}),
+        OLLAMA_BASE_URL=invalid_url,
+    )
+
+    with pytest.raises(BackendConfigurationError, match="OLLAMA_BASE_URL"):
+        asyncio.run(service.generate("prompt"))
+
+    with pytest.raises(BackendConfigurationError, match="OLLAMA_BASE_URL"):
+        service.generate_sync("prompt")

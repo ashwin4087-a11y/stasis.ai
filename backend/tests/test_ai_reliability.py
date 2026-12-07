@@ -930,3 +930,383 @@ def test_policy_audit_retries_when_model_copies_statutory_text_into_excerpt(
     assert "VALIDATION CORRECTION REQUIRED" in observed_prompts[1]
     assert "OBL-03" in observed_prompts[1]
     assert resp.json()["results"][0]["status"] == "Aligned in Provided Policy"
+
+
+def test_copilot_verifies_vaswani_unicode_epsilon_and_split_optimizer_sentences(
+    monkeypatch,
+) -> None:
+    from app.services import copilot
+
+    optimizer_chunk = (
+        "5.3 Optimizer We used the Adam optimizer [20] with \u03b21 = 0.9, \u03b22 = 0.98 and \u03f5 = 10\u22129. "
+        "We varied the learning rate over the course of training, according to the formula: "
+        "lrate = d\u22120.5 model \u00b7 min(step_num\u22120.5, step_num \u00b7 warmup_steps\u22121.5) (3) "
+        "This corresponds to increasing the learning rate linearly for the first warmup_steps training steps, "
+        "and decreasing it thereafter proportionally to the inverse square root of the step number. "
+        "We used warmup_steps = 4000."
+    )
+    app.dependency_overrides[get_db] = lambda: None
+    monkeypatch.setattr(
+        copilot,
+        "search_hybrid",
+        lambda *_a, **_kw: [
+            RetrievedPassage(
+                document_id="doc-vaswani",
+                document_title="attention-is-all-you-need",
+                jurisdiction=None,
+                page_number=7,
+                section_reference="5.3 Optimizer",
+                content=optimizer_chunk,
+                source_page_text=optimizer_chunk,
+                relevance_score=0.96,
+                publication_date=None,
+                commencement_date=None,
+                effective_from=None,
+                effective_until=None,
+                domain="academic",
+            )
+        ],
+    )
+
+    # Part A: Standard epsilon (\u03b5) + two non-adjacent sentences from 5.3 Optimizer verify verbatim.
+    combined_quote_output = CopilotModelOutput(
+        assumedDateUsed="2026-12-06",
+        abstentionTriggered=False,
+        directStatutorySummary="Training uses Adam (beta1=0.9, beta2=0.98, eps=10^-9) with 4000 warmup steps.",
+        contextualInference="Learning rate warms up linearly for 4000 steps then decays inversely.",
+        citations=[
+            CopilotModelCitation(
+                evidenceIndex=1,
+                verbatimQuote=(
+                    "We used the Adam optimizer [20] with \u03b21 = 0.9, \u03b22 = 0.98 and \u03b5 = 10\u22129. "
+                    "We used warmup_steps = 4000."
+                ),
+                roleInAnswer="States Adam hyperparameters and warmup_steps = 4000.",
+            )
+        ],
+        verificationNotice="Verified.",
+    )
+    service = Mock()
+    service.generate = AsyncMock(
+        return_value=LLMGeneration(
+            model="qwen2.5:3b",
+            response=combined_quote_output.model_dump_json(by_alias=True),
+        )
+    )
+    app.dependency_overrides[get_ollama_service] = lambda: service
+
+    ok_resp = client.post(
+        "/api/v1/copilot/",
+        json={
+            "query": "What optimizer and learning rate warmup steps did Vaswani et al. use?",
+            "domain": "academic",
+        },
+    )
+    assert ok_resp.status_code == 200
+    cits = ok_resp.json()["citations"]
+    assert len(cits) == 2
+    assert all(c["verbatimQuote"] in optimizer_chunk for c in cits)
+    assert "\u03f5 = 10\u22129." in cits[0]["verbatimQuote"]
+    assert "warmup_steps = 4000." in cits[1]["verbatimQuote"]
+
+    # Part B: Altered number across split sentences (8000 vs 4000) still fails with 502.
+    altered_output = CopilotModelOutput(
+        assumedDateUsed="2026-12-06",
+        abstentionTriggered=False,
+        directStatutorySummary="Training used 8000 warmup steps.",
+        contextualInference="From section 5.3.",
+        citations=[
+            CopilotModelCitation(
+                evidenceIndex=1,
+                verbatimQuote=(
+                    "We used the Adam optimizer [20] with \u03b21 = 0.9, \u03b22 = 0.98 and \u03b5 = 10\u22129. "
+                    "We used warmup_steps = 8000."
+                ),
+                roleInAnswer="Wrong warmup count.",
+            )
+        ],
+        verificationNotice="Verified.",
+    )
+    service.generate = AsyncMock(
+        return_value=LLMGeneration(
+            model="qwen2.5:3b",
+            response=altered_output.model_dump_json(by_alias=True),
+        )
+    )
+    bad_resp = client.post(
+        "/api/v1/copilot/",
+        json={
+            "query": "What optimizer and learning rate warmup steps did Vaswani et al. use?",
+            "domain": "academic",
+        },
+    )
+    assert bad_resp.status_code == 502
+
+
+def test_copilot_partial_citation_and_graceful_abstention_on_benign_retry_exhaustion(
+    monkeypatch,
+) -> None:
+    from app.services import copilot
+
+    block1 = (
+        "On the WMT 2014 English-to-French translation task, our model establishes a new "
+        "single-model state-of-the-art BLEU score of 41.8 after training for 3.5 days on eight GPUs."
+    )
+    block2 = (
+        "The Transformer uses multi-head self-attention to jointly attend to information from "
+        "different representation subspaces at different positions."
+    )
+    app.dependency_overrides[get_db] = lambda: None
+    monkeypatch.setattr(
+        copilot,
+        "search_hybrid",
+        lambda *_a, **_kw: [
+            RetrievedPassage(
+                document_id="doc-vaswani",
+                document_title="attention-is-all-you-need",
+                jurisdiction=None,
+                page_number=1,
+                section_reference="Abstract",
+                content=block1,
+                source_page_text=block1,
+                relevance_score=0.95,
+                publication_date=None,
+                commencement_date=None,
+                effective_from=None,
+                effective_until=None,
+                domain="academic",
+            ),
+            RetrievedPassage(
+                document_id="doc-vaswani",
+                document_title="attention-is-all-you-need",
+                jurisdiction=None,
+                page_number=4,
+                section_reference="3.2.2 Multi-Head Attention",
+                content=block2,
+                source_page_text=block2,
+                relevance_score=0.85,
+                publication_date=None,
+                commencement_date=None,
+                effective_from=None,
+                effective_until=None,
+                domain="academic",
+            ),
+        ],
+    )
+
+    # Case A: Citation 1 verifies verbatim; Citation 2 benignly paraphrases Block 2 on both attempts.
+    partial_output = CopilotModelOutput(
+        assumedDateUsed="2026-12-06",
+        abstentionTriggered=False,
+        directStatutorySummary="The Transformer achieved 41.8 BLEU on English-to-French.",
+        contextualInference="Multi-head attention connects positions directly.",
+        citations=[
+            CopilotModelCitation(
+                evidenceIndex=1,
+                verbatimQuote=block1,
+                roleInAnswer="Reports 41.8 BLEU score.",
+            ),
+            CopilotModelCitation(
+                evidenceIndex=2,
+                verbatimQuote="Attention layers combine subspace projections smoothly across tokens.",
+                roleInAnswer="Secondary conceptual note.",
+            ),
+        ],
+        verificationNotice="Verified.",
+    )
+    service = Mock()
+    service.generate = AsyncMock(
+        return_value=LLMGeneration(
+            model="qwen2.5:3b",
+            response=partial_output.model_dump_json(by_alias=True),
+        )
+    )
+    app.dependency_overrides[get_ollama_service] = lambda: service
+
+    partial_resp = client.post(
+        "/api/v1/copilot/",
+        json={"query": "What BLEU score did the model achieve?", "domain": "academic"},
+    )
+    assert partial_resp.status_code == 200
+    assert service.generate.await_count == 2
+    assert len(partial_resp.json()["citations"]) == 1
+    assert partial_resp.json()["citations"][0]["page"] == 1
+    assert "Partial citation verification" in partial_resp.json()["verificationNotice"]
+
+    # Case B: Benign paraphrase with zero verbatim matches on retry -> graceful 200 abstention.
+    paraphrase_output = CopilotModelOutput(
+        assumedDateUsed="2026-12-06",
+        abstentionTriggered=False,
+        directStatutorySummary="Unverified draft summary should never leak.",
+        contextualInference="Unverified inference should never leak.",
+        citations=[
+            CopilotModelCitation(
+                evidenceIndex=2,
+                verbatimQuote="Parallel subspaces summarize sequence positions rapidly.",
+                roleInAnswer="Paraphrased explanation.",
+            )
+        ],
+        verificationNotice="Verified.",
+    )
+    service.generate = AsyncMock(
+        return_value=LLMGeneration(
+            model="qwen2.5:3b",
+            response=paraphrase_output.model_dump_json(by_alias=True),
+        )
+    )
+    fallback_resp = client.post(
+        "/api/v1/copilot/",
+        json={"query": "Explain multi-head attention.", "domain": "academic"},
+    )
+    assert fallback_resp.status_code == 200
+    payload = fallback_resp.json()
+    assert payload["abstentionTriggered"] is True
+    assert payload["citations"] == []
+    assert "Unverified draft summary" not in payload["directStatutorySummary"]
+    assert "Verification fallback triggered" in payload["verificationNotice"]
+
+    # Case C: Model-triggered abstention with imperfect leftover citation still returns clean 200 abstention.
+    dirty_abstention = CopilotModelOutput(
+        assumedDateUsed="2026-12-06",
+        abstentionTriggered=True,
+        directStatutorySummary="   ",
+        contextualInference="   ",
+        citations=[
+            CopilotModelCitation(
+                evidenceIndex=99,
+                verbatimQuote="Leftover stale citation",
+                roleInAnswer="Unused.",
+            )
+        ],
+        verificationNotice="Abstained.",
+    )
+    service.generate = AsyncMock(
+        return_value=LLMGeneration(
+            model="qwen2.5:3b",
+            response=dirty_abstention.model_dump_json(by_alias=True),
+        )
+    )
+    abstain_resp = client.post(
+        "/api/v1/copilot/",
+        json={"query": "What batch size was used?", "domain": "academic"},
+    )
+    assert abstain_resp.status_code == 200
+    assert abstain_resp.json()["abstentionTriggered"] is True
+    assert abstain_resp.json()["citations"] == []
+    assert abstain_resp.json()["directStatutorySummary"] != ""
+
+
+def test_copilot_recovers_clipped_300_char_optimizer_quote_and_prosaic_abstention(
+    monkeypatch,
+) -> None:
+    from app.services import copilot
+
+    optimizer_chunk = (
+        "5.3 Optimizer We used the Adam optimizer [20] with \u03b21 = 0.9, \u03b22 = 0.98 and \u03f5 = 10\u22129. "
+        "We varied the learning rate over the course of training, according to the formula: "
+        "lrate = d\u22120.5 model \u00b7 min(step_num\u22120.5, step_num \u00b7 warmup_steps\u22121.5) (3) "
+        "This corresponds to increasing the learning rate linearly for the first warmup_steps training steps, "
+        "and decreasing it thereafter proportionally to the inverse square root of the step number. "
+        "We used warmup_steps = 4000."
+    )
+    app.dependency_overrides[get_db] = lambda: None
+    monkeypatch.setattr(
+        copilot,
+        "search_hybrid",
+        lambda *_a, **_kw: [
+            RetrievedPassage(
+                document_id="doc-vaswani",
+                document_title="attention-is-all-you-need",
+                jurisdiction=None,
+                page_number=7,
+                section_reference="5.3 Optimizer",
+                content=optimizer_chunk,
+                source_page_text=optimizer_chunk,
+                relevance_score=0.96,
+                publication_date=None,
+                commencement_date=None,
+                effective_from=None,
+                effective_until=None,
+                domain="academic",
+            )
+        ],
+    )
+
+    # Live regression 1: quote clipped near 300 chars ending mid-number ("... for the first 4")
+    # recovers the verbatim first complete sentence cleanly.
+    clipped_300_output = CopilotModelOutput(
+        assumedDateUsed="2026-12-06",
+        abstentionTriggered=False,
+        directStatutorySummary="Vaswani et al. used Adam and 4000 warmup steps.",
+        contextualInference="Learning rate follows equation (3).",
+        citations=[
+            CopilotModelCitation(
+                evidenceIndex=1,
+                verbatimQuote=(
+                    "We used the Adam optimizer [20] with \u03b21 = 0.9, \u03b22 = 0.98 and \u03f5 = 10\u22129. "
+                    "We varied the learning rate over the course of training, according to the formula: "
+                    "lrate = d\u22120.5 model \u00b7 min(step_num\u22120.5, step_num \u00b7 warmup_steps\u22121.5) (3) "
+                    "This corresponds to increasing the learning rate linearly for the first 4"
+                ),
+                roleInAnswer="States Adam optimizer.",
+            )
+        ],
+        verificationNotice="Verified.",
+    )
+    service = Mock()
+    service.generate = AsyncMock(
+        return_value=LLMGeneration(
+            model="qwen2.5:3b",
+            response=clipped_300_output.model_dump_json(by_alias=True),
+        )
+    )
+    app.dependency_overrides[get_ollama_service] = lambda: service
+
+    clipped_resp = client.post(
+        "/api/v1/copilot/",
+        json={
+            "query": "What optimizer and learning rate warmup steps did Vaswani et al. use?",
+            "domain": "academic",
+        },
+    )
+    assert clipped_resp.status_code == 200
+    assert clipped_resp.json()["citations"][0]["verbatimQuote"] == (
+        "We used the Adam optimizer [20] with \u03b21 = 0.9, \u03b22 = 0.98 and \u03f5 = 10\u22129."
+    )
+
+    # Live regression 2: model returns citations=[] + abstentionTriggered=false after retry -> graceful 200 abstention.
+    prosaic_abstention = CopilotModelOutput(
+        assumedDateUsed="2026-12-06",
+        abstentionTriggered=False,
+        directStatutorySummary="No clinical trial mortality data is reported in the evidence.",
+        contextualInference="The retrieved evidence does not contain clinical trial outcomes.",
+        citations=[],
+        verificationNotice="Unsupported.",
+    )
+    service.generate = AsyncMock(
+        return_value=LLMGeneration(
+            model="qwen2.5:3b",
+            response=prosaic_abstention.model_dump_json(by_alias=True),
+        )
+    )
+    prompts_seen: list[str] = []
+    service.generate.side_effect = lambda prompt, **_kw: (
+        prompts_seen.append(prompt),
+        LLMGeneration(
+            model="qwen2.5:3b",
+            response=prosaic_abstention.model_dump_json(by_alias=True),
+        ),
+    )[1]
+
+    absent_resp = client.post(
+        "/api/v1/copilot/",
+        json={
+            "query": "What clinical trial patient mortality rates were reported?",
+            "domain": "academic",
+        },
+    )
+    assert absent_resp.status_code == 200
+    assert absent_resp.json()["abstentionTriggered"] is True
+    assert absent_resp.json()["citations"] == []
+    assert len(prompts_seen) == 2
+    assert "abstentionTriggered=false" in prompts_seen[1]

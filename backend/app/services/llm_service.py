@@ -4,6 +4,7 @@ from dataclasses import dataclass
 import logging
 import time
 from typing import TypeVar
+from urllib.parse import urlsplit
 
 import httpx
 from pydantic import BaseModel, ValidationError
@@ -57,6 +58,9 @@ class OllamaLLMService:
         base_url = self._config.OLLAMA_BASE_URL.strip().rstrip("/")
         if not base_url:
             raise BackendConfigurationError("OLLAMA_BASE_URL is not configured.")
+        parsed = urlsplit(base_url)
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+            raise BackendConfigurationError("OLLAMA_BASE_URL must be a valid HTTP(S) URL.")
         model = self._config.OLLAMA_MODEL.strip()
         if not model:
             raise BackendConfigurationError("OLLAMA_MODEL is not configured.")
@@ -157,6 +161,8 @@ class OllamaLLMService:
                 transport=self._transport,
             ) as client:
                 response = await client.post(url, json=request_body)
+        except httpx.InvalidURL as exc:
+            raise BackendConfigurationError("OLLAMA_BASE_URL is invalid.") from exc
         except httpx.TimeoutException as exc:
             raise OllamaTimeoutError("Ollama inference timed out.") from exc
         except httpx.RequestError as exc:
@@ -194,6 +200,8 @@ class OllamaLLMService:
                 transport=transport,
             ) as client:
                 response = client.post(url, json=request_body)
+        except httpx.InvalidURL as exc:
+            raise BackendConfigurationError("OLLAMA_BASE_URL is invalid.") from exc
         except httpx.TimeoutException as exc:
             raise OllamaTimeoutError("Ollama inference timed out.") from exc
         except httpx.RequestError as exc:

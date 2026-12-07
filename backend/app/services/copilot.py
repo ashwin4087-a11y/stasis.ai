@@ -22,7 +22,9 @@ from app.services.llm_service import OllamaLLMService, _strip_json_fences
 from app.services.retrieval import RetrievedPassage, search_hybrid
 from app.services.source_verification import (
     extract_supporting_verbatim_span,
+    extract_verified_segments,
     find_verbatim_source_match,
+    has_integrity_conflict,
 )
 
 _DEFAULT_VERIFICATION_NOTICE = LEGAL_DOMAIN_PROFILE.default_verification_notice
@@ -208,6 +210,13 @@ def _diagnose_verification_failure(
             f"evidenceIndex values 1..{len(selected)}."
         )
 
+    if not parsed.citations and not parsed.abstention_triggered:
+        return (
+            "You returned citations=[] with abstentionTriggered=false. "
+            f"Either provide at least one verbatim citation (evidenceIndex 1..{len(selected)}) "
+            "or set abstentionTriggered=true with citations=[] if the evidence does not answer the question."
+        )
+
     issues: list[str] = []
     for pos, citation in enumerate(parsed.citations, start=1):
         idx = citation.evidence_index
@@ -264,12 +273,33 @@ def _diagnose_verification_failure(
     return default_error
 
 
+class _RecoverableVerificationError(ModelOutputError):
+    """Verification miss without schema/integrity conflict; eligible for fallback abstention."""
+
+
+def _find_cross_block_match(
+    quote: str,
+    *,
+    cited_index: int,
+    evidence_by_index: dict[int, RetrievedPassage],
+) -> int | None:
+    for other_idx, other_item in evidence_by_index.items():
+        if other_idx == cited_index:
+            continue
+        if find_verbatim_source_match(other_item.content, quote) is not None:
+            return other_idx
+        if find_verbatim_source_match(other_item.source_page_text, quote) is not None:
+            return other_idx
+    return None
+
+
 def _verify_copilot_model_output(
     raw_response: str,
     *,
     selected: list[RetrievedPassage],
     evidence_by_index: dict[int, RetrievedPassage],
     source_by_key: dict[tuple[str, str, int], list[RetrievedPassage]],
+    allow_partial_on_benign_miss: bool = False,
 ) -> tuple[CopilotModelOutput, list[CopilotCitation]]:
     try:
         model_output = CopilotModelOutput.model_validate_json(
@@ -297,23 +327,34 @@ def _verify_copilot_model_output(
         return combined_page_cache[key]
 
     derived_citations: list[CopilotCitation] = []
+    benign_miss_count = 0
+    has_hard_integrity_error = False
+
     for model_citation in model_output.citations:
         source_item = evidence_by_index.get(model_citation.evidence_index)
         if source_item is None:
+            if model_output.abstention_triggered:
+                continue
             raise ModelOutputError(
                 "Copilot cited evidence outside the selected sources."
             )
+
         verbatim_quote = model_citation.verbatim_quote
         combined_text = _combined_text_for(source_item)
+        extraction_base = combined_text or source_item.content
+
         in_selected = find_verbatim_source_match(source_item.content, verbatim_quote)
         if in_selected is None and combined_text is not None:
             in_selected = find_verbatim_source_match(combined_text, verbatim_quote)
+
+        quote_candidates: list[str] | None = None
         if (
-            in_selected is None
-            or find_verbatim_source_match(source_item.source_page_text, verbatim_quote)
-            is None
+            in_selected is not None
+            and find_verbatim_source_match(source_item.source_page_text, verbatim_quote)
+            is not None
         ):
-            extraction_base = combined_text or source_item.content
+            quote_candidates = [verbatim_quote]
+        else:
             extracted = extract_supporting_verbatim_span(
                 extraction_base,
                 verbatim_quote,
@@ -324,18 +365,49 @@ def _verify_copilot_model_output(
                 and find_verbatim_source_match(source_item.source_page_text, extracted)
                 is not None
             ):
-                verbatim_quote = extracted
+                quote_candidates = [extracted]
+            else:
+                segments = extract_verified_segments(
+                    extraction_base,
+                    source_item.source_page_text,
+                    verbatim_quote,
+                )
+                if segments:
+                    quote_candidates = segments
 
-        derived_citations.append(
-            CopilotCitation(
-                documentId=source_item.document_id,
-                documentTitle=source_item.document_title,
-                section=source_item.section_reference or "Unlabeled page",
-                page=source_item.page_number,
-                verbatimQuote=verbatim_quote,
-                roleInAnswer=model_citation.role_in_answer,
+        if quote_candidates is None:
+            if model_output.abstention_triggered:
+                continue
+            cross_idx = _find_cross_block_match(
+                verbatim_quote,
+                cited_index=model_citation.evidence_index,
+                evidence_by_index=evidence_by_index,
             )
-        )
+            if cross_idx is not None or has_integrity_conflict(
+                extraction_base, verbatim_quote
+            ):
+                has_hard_integrity_error = True
+                raise ModelOutputError(
+                    "Copilot returned a quotation not found in the selected source passage."
+                )
+            benign_miss_count += 1
+            if not allow_partial_on_benign_miss:
+                raise _RecoverableVerificationError(
+                    "Copilot returned a quotation not found in the selected source passage."
+                )
+            continue
+
+        for matched_quote in quote_candidates:
+            derived_citations.append(
+                CopilotCitation(
+                    documentId=source_item.document_id,
+                    documentTitle=source_item.document_title,
+                    section=source_item.section_reference or "Unlabeled page",
+                    page=source_item.page_number,
+                    verbatimQuote=matched_quote,
+                    roleInAnswer=model_citation.role_in_answer,
+                )
+            )
 
     verified_citations: list[CopilotCitation] = []
     for citation in derived_citations:
@@ -343,6 +415,8 @@ def _verify_copilot_model_output(
             (citation.document_id, citation.section, citation.page)
         )
         if not candidates:
+            if model_output.abstention_triggered:
+                continue
             raise ModelOutputError("Copilot cited evidence outside the selected sources.")
         verified_match = None
         for item in candidates:
@@ -362,6 +436,9 @@ def _verify_copilot_model_output(
                 verified_match = (item, source_match)
                 break
         if verified_match is None:
+            if model_output.abstention_triggered:
+                continue
+            has_hard_integrity_error = True
             raise ModelOutputError(
                 "Copilot returned a quotation not found in the selected source passage."
             )
@@ -376,7 +453,23 @@ def _verify_copilot_model_output(
         )
 
     if not model_output.abstention_triggered and not verified_citations:
+        if not has_hard_integrity_error and (
+            benign_miss_count > 0 or not model_output.citations
+        ):
+            raise _RecoverableVerificationError(
+                "Copilot returned an answer without verified citations."
+            )
         raise ModelOutputError("Copilot returned an answer without verified citations.")
+
+    if benign_miss_count > 0 and verified_citations and allow_partial_on_benign_miss:
+        note = model_output.verification_notice.strip()
+        partial_note = (
+            "Partial citation verification: unverified secondary citation was omitted."
+        )
+        updated_notice = f"{note} {partial_note}".strip() if note else partial_note
+        model_output = model_output.model_copy(
+            update={"verification_notice": updated_notice}
+        )
 
     return model_output, verified_citations
 
@@ -527,11 +620,62 @@ async def answer_copilot(
         )
         generation_ms += (time.perf_counter() - retry_generation_start) * 1000.0
         verification_start = time.perf_counter()
-        model_output, verified_citations = _verify_copilot_model_output(
-            generation.response,
-            selected=selected,
-            evidence_by_index=evidence_by_index,
-            source_by_key=source_by_key,
+        try:
+            model_output, verified_citations = _verify_copilot_model_output(
+                generation.response,
+                selected=selected,
+                evidence_by_index=evidence_by_index,
+                source_by_key=source_by_key,
+                allow_partial_on_benign_miss=True,
+            )
+        except _RecoverableVerificationError as retry_exc:
+            logger.warning(
+                "copilot_verification_fallback domain=%s reason=%s; returning grounded abstention",
+                profile.name,
+                retry_exc,
+            )
+            verification_ms = (time.perf_counter() - verification_start) * 1000.0
+            total_ms = (time.perf_counter() - total_start) * 1000.0
+            logger.info(
+                "copilot_stage_timing domain=%s abstain=True retrieval_ms=%.1f "
+                "generation_ms=%.1f verification_ms=%.1f total_ms=%.1f citations=0",
+                profile.name,
+                retrieval_ms,
+                generation_ms,
+                verification_ms,
+                total_ms,
+            )
+            return CopilotResponse(
+                assumedDateUsed=request.assumed_date,
+                abstentionTriggered=True,
+                directStatutorySummary=(
+                    "Retrieved passages did not yield a verbatim-verified citation for this query."
+                ),
+                contextualInference=(
+                    "The assistant abstained rather than returning unverified text because "
+                    "no quoted passage passed strict source verification."
+                ),
+                citations=[],
+                verificationNotice=(
+                    "Verification fallback triggered: passages were retrieved, but the "
+                    "response could not be matched verbatim against the source pages."
+                ),
+            )
+
+    if model_output.abstention_triggered:
+        direct_summary = (
+            model_output.direct_statutory_summary.strip()
+            or profile.empty_retrieval_summary
+        )
+        contextual_inference = (
+            model_output.contextual_inference.strip()
+            or profile.empty_retrieval_inference
+        )
+        model_output = model_output.model_copy(
+            update={
+                "direct_statutory_summary": direct_summary,
+                "contextual_inference": contextual_inference,
+            }
         )
 
     verification_notice = (

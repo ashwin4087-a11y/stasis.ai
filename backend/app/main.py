@@ -18,6 +18,11 @@ from app.core.errors import (
 from app.core.logging import setup_logging
 from app.api.v1.router import api_router
 from app.services.embeddings import warmup_local_models
+from app.services.llm_service import (
+    OllamaError,
+    OllamaTimeoutError,
+    OllamaUnavailableError,
+)
 
 setup_logging()
 logger = logging.getLogger(__name__)
@@ -79,6 +84,34 @@ def create_app(config: Settings = settings) -> FastAPI:
         return JSONResponse(
             status_code=502,
             content={"detail": "A configured model service is unavailable."},
+        )
+
+    @application.exception_handler(OllamaTimeoutError)
+    async def ollama_timeout_error(
+        _request: Request, exc: OllamaTimeoutError
+    ) -> JSONResponse:
+        logger.warning("Local model inference timed out: %s", exc)
+        return JSONResponse(
+            status_code=504,
+            content={"detail": "Local model inference timed out."},
+        )
+
+    @application.exception_handler(OllamaUnavailableError)
+    async def ollama_unavailable_error(
+        _request: Request, exc: OllamaUnavailableError
+    ) -> JSONResponse:
+        logger.warning("Local model service unavailable: %s", exc)
+        return JSONResponse(
+            status_code=503,
+            content={"detail": "Local model service is unavailable."},
+        )
+
+    @application.exception_handler(OllamaError)
+    async def ollama_error(_request: Request, exc: OllamaError) -> JSONResponse:
+        logger.exception("Local model inference failed.", exc_info=exc)
+        return JSONResponse(
+            status_code=502,
+            content={"detail": "Local model inference failed."},
         )
 
     @application.exception_handler(ModelOutputError)
