@@ -11,8 +11,8 @@ Browser
        ▼
   FastAPI /api/v1
        ├── Pydantic request/response validation
-       ├── services: Ollama LLM, ingestion, retrieval, claim extraction,
-       │             policy audit, workflow, legal comparison
+       ├── services: Ollama LLM, ingestion, retrieval, document comparison,
+       │             claim extraction, policy audit, workflow, legal comparison
        ├── SQLAlchemy session and PostgreSQL
        │       ├── pgvector embeddings
        │       ├── generated PostgreSQL tsvector
@@ -33,7 +33,8 @@ transitional Express host (`server.ts`) has been retired.
 - `backend/app/db/models/`: SQLAlchemy document/page/chunk persistence models.
 - `backend/app/schemas/`: Pydantic request and response contracts.
 - `backend/app/services/`: Ollama structured generation, source verification, PDF ingestion,
-  embedding, retrieval, capability operations, and legal reasoning.
+  embedding, retrieval, conservative document version resolution & passage diffing
+  (`document_comparison.py`), capability operations, and legal reasoning.
 - `backend/alembic/`: explicit PostgreSQL/pgvector schema migration.
 - `backend/tests/`: mocked API/service tests and PDF/retrieval/date tests.
 
@@ -60,12 +61,17 @@ Claim and finding persistence/list routes also return HTTP 501.
    filtering (`as_of_date` enabled for `legal`, disabled for `academic`).
    Copilot sends only the selected passages to the configured local Ollama model.
 3. **Citation verification:** returned copilot quotations are verified against
-   both the selected chunk (`evidenceIndex`) and stored extracted page text using
-   whitespace-normalized matching (`find_verbatim_source_match`) and strict
-   deterministic span extraction (`extract_supporting_verbatim_span` preserving
-   numeric and negation guards). Responses failing verification fail closed with
-   HTTP 502. Claim extraction and policy-audit excerpts remain checked against
-   their caller-supplied texts.
+   both the selected chunk (`evidenceIndex` / same-page straddling chunks) and stored
+   extracted page text using Unicode/whitespace-normalized matching
+   (`find_verbatim_source_match`), deterministic span/segment recovery
+   (`extract_supporting_verbatim_span` for clipped quotes and `extract_verified_segments`
+   for multi-sentence or ellipsis-joined quotes), and `has_integrity_conflict` guards
+   (numbers, negations, token loops, and cross-block mismatches). Hard integrity or
+   schema failures fail closed with HTTP 502; benign misses trigger one diagnostic
+   retry followed by `Partial citation verification` disclosure when other citations
+   verify, or a grounded verification abstention fallback (`abstentionTriggered=true`).
+   Claim extraction and policy-audit excerpts remain checked against their
+   caller-supplied texts.
 4. **Legal comparison:** Local Ollama returns distinct semantic and
    legal relationship classifications. Python resolves supplied publication,
    commencement, effective-period, jurisdiction and as-of-date metadata.
@@ -76,6 +82,18 @@ Claim and finding persistence/list routes also return HTTP 501.
    evidence and returns a five-stage-shaped summary. It is explicitly reported as
    `single_model_call`; no autonomous agents, tool execution, independent
    verification stage, or human approval gate is implemented.
+6. **Version resolution & indexed-passage comparison (`Comparison` → `Version Diff`):**
+   `resolve_document_versions` conservatively groups uploaded PDFs sharing the same
+   `domain` and normalized base family stem after stripping explicit trailing version
+   or revision suffixes (`v1`, `rev2`, `(1)`), leaving standalone PDFs unlabeled
+   (`Indexed PDF` in UI). `compare_document_versions` operates purely on persisted
+   PostgreSQL chunks (`_load_ordered_chunks`), prioritizing exact text + exact
+   section-reference 1-to-1 matching before proximity-ranked exact matches, using
+   longest-increasing-subsequence (LIS) monotonicity to distinguish true chunk
+   reordering from page/index shifts caused by insertions or deletions, classifying
+   high-similarity modifications (`SequenceMatcher` + token Jaccard thresholds) with
+   word-level `diffSegments`, and splitting uncertain matches into explicit removals
+   and additions without LLM inference.
 
 ## Configuration and dependencies
 
@@ -118,8 +136,11 @@ stored in PostgreSQL.
 - **Local model performance & reliability:** live evaluation with `qwen2.5:3b`,
   `all-MiniLM-L6-v2`, and `ms-marco-MiniLM-L-6-v2` meets fail-closed grounding rules;
   larger local models improve multi-hop legal reasoning when hardware allows.
-- **Storage & ingestion boundaries:** text-based PDFs only (no OCR) and local
-  filesystem PDF storage (with safe document deletion via `DELETE /api/v1/documents/{document_id}`
-  and read-only reconciliation via `GET /api/v1/documents/storage/reconciliation`).
-- `data/sample_corpus.json` and preloaded UI state remain illustrative
-  frontend content and are not retrieved backend evidence.
+- **Storage & ingestion boundaries (no OCR):** text-based PDFs only — scanned or
+  image-only PDFs lacking extractable text are rejected with `HTTP 422` during
+  ingestion. Uploaded PDFs are written to local filesystem storage (with safe deletion
+  via `DELETE /api/v1/documents/{document_id}` and read-only reconciliation via
+  `GET /api/v1/documents/storage/reconciliation`).
+- `src/data/indianLabourCorpus.ts` and preloaded sample UI state (`sampleCorpus`,
+  `Sample pairs`, Legal Tools timelines, initial workflow trace preview) remain
+  illustrative frontend fixtures explicitly separated from live PostgreSQL documents.

@@ -11,7 +11,7 @@ STASIS.ai combines a React + Vite + TypeScript workspace with a FastAPI backend.
 ## Current architecture and status
 
 - The frontend uses a shared API client and sends application requests to FastAPI at `VITE_STASIS_API_BASE_URL` (default `http://localhost:8000/api/v1`).
-- FastAPI implements PDF ingestion, persisted document/chunk reads, hybrid retrieval, local Ollama-backed grounded copilot, claim extraction, policy audit, staged workflow synthesis, and date-aware provision comparison.
+- FastAPI implements PDF ingestion, persisted document/chunk reads, conservative document version lineage, deterministic indexed-passage comparison (`POST /api/v1/documents/compare`), hybrid retrieval, local Ollama-backed grounded copilot, claim extraction, policy audit, staged workflow synthesis, and date-aware provision comparison.
 - PostgreSQL, pgvector, full-text search, Sentence Transformers, Cross-Encoder reranking, and local Ollama (`qwen2.5:3b`) power the complete local-first backend. They are configured through `backend/.env`; migrations are explicit and are not run at startup.
 - The frontend `npm run dev` command launches Vite directly, cleanly separated from FastAPI. The former transitional Express host (`server.ts`) has been retired.
 - Static sample workspace content is illustrative and may be fictional. Treat only retrieved, source-verified backend evidence as evidence.
@@ -200,16 +200,17 @@ The following distinction is important: the target architecture is not a claim t
 
 | Area | Repository status |
 |---|---|
-| React/Vite frontend | Active Research Workspace, Citation Inspector, and lazy-loaded workspace modules |
+| React/Vite frontend | Active Forest Green × Sand Beige × Warm Ivory Research Workspace opening directly into Documents & Collections, Citation Inspector, Comparison (**Compare** / **Version Diff** / **Findings**), Copilot, Legal Tools, and System Status (`dist/`, lazy-loaded modules) |
 | Vite dev & preview | `npm run dev` (`vite` on `:5173`), `npm run build` + `npm run preview` (`:4173`) |
 | FastAPI application | Active `/api/v1` modular monolith backend |
 | SQLAlchemy & Alembic | Applied `0001_document_chunks` and `0002_domain_hnsw` (`documents.domain` + HNSW index) |
-| PDF ingestion & lifecycle | PyMuPDF section/page chunking, duplicate SHA-256 detection, safe deletion (`DELETE`), dry-run reconciliation |
+| PDF ingestion & lifecycle | PyMuPDF section/page chunking (text-based PDFs only; no OCR), duplicate SHA-256 detection, safe deletion (`DELETE`), dry-run reconciliation |
+| Version lineage & diffing | Conservative same-domain document family resolution (`v1`, `v2`, … or standalone `Indexed PDF`) and deterministic PostgreSQL passage diffing (`POST /api/v1/documents/compare`) |
 | PostgreSQL + pgvector | Hybrid HNSW cosine vector + `websearch_to_tsquery` FTS + RRF retrieval with domain & temporal isolation |
 | Local Ollama inference | Copilot, claim extraction, policy audit (batched + clause pre-check), provision comparison, and single-call workflow use Ollama (`qwen2.5:3b`) |
 | Local embeddings & reranking | `all-MiniLM-L6-v2` embeddings + `ms-marco-MiniLM-L-6-v2` cross-encoder reranking |
 | Complete PDF-to-cited-answer workflow | Verified end-to-end across Legal and Academic domain profiles (`DomainProfile`) |
-| Static illustrative previews | Knowledge Graph, Multilingual/Benchmark tables, Temporal/Change timelines, and initial workflow trace remain illustrative UI previews |
+| Static illustrative previews | Temporal/Regulatory Change timelines (Legal Tools) and the initial illustrative Workflow Trace sample remain static UI previews separated from live uploaded PDFs |
 
 **Local-inference scope:** All FastAPI generation and structured extraction workflows use local Ollama (`qwen2.5:3b`) and local Sentence Transformers with zero external or paid API dependencies.
 
@@ -262,11 +263,11 @@ npm run preview   # Production bundle preview (default http://localhost:4173)
 
 ### 2. PostgreSQL & pgvector setup
 
-Create the database and enable `pgvector` before running migrations:
+Create a PostgreSQL database matching the database name configured in `backend/.env`'s `DATABASE_URL` and enable `pgvector` before running migrations:
 
 ```sql
-CREATE DATABASE stasis_ai;
-\c stasis_ai
+CREATE DATABASE <your_database>;
+\c <your_database>
 CREATE EXTENSION IF NOT EXISTS vector;
 ```
 
@@ -295,9 +296,10 @@ Copy-Item .env.example .env
 
 ## Implemented API workflows
 
-- `POST /api/v1/documents/upload` — Validates `.pdf` extension, `%PDF-` signature, filename control characters, size cap (`MAX_UPLOAD_SIZE_MB`), and SHA-256 uniqueness before PyMuPDF chunking, embedding, local PDF write, and PostgreSQL persistence (supports `domain`: `legal` or `academic`).
-- `GET /api/v1/documents/` (`?domain=legal|academic`), `GET /api/v1/documents/{document_id}/chunks`, `DELETE /api/v1/documents/{document_id}` (safe transactional DB cascade + staged physical PDF removal), and `GET /api/v1/documents/storage/reconciliation` (read-only dry-run audit).
-- `POST /api/v1/copilot/` — Domain-isolated (`legal` default or `academic`) hybrid pgvector HNSW + FTS + RRF + cross-encoder retrieval, multi-turn follow-up contextualisation, verbatim quotation + source-page verification (including split words, ligatures, numbers, negations, and same-page straddling chunks), and fail-closed HTTP 502 / abstention on insufficient evidence.
+- `POST /api/v1/documents/upload` — Validates `.pdf` extension, `%PDF-` signature, filename control characters, size cap (`MAX_UPLOAD_SIZE_MB`), and SHA-256 uniqueness before PyMuPDF chunking, embedding, local PDF write, and PostgreSQL persistence (supports `domain`: `legal` or `academic`; no OCR for scanned/image-only PDFs). Returns document metadata including resolved version lineage (`document_family`, `version_label`, `version_number`, `total_versions`, `previous_version_id`) and chunks.
+- `GET /api/v1/documents/` (`?domain=legal|academic`) — Lists persisted PDFs with conservative same-domain version lineage metadata; paired with `GET /api/v1/documents/{document_id}/chunks`, `DELETE /api/v1/documents/{document_id}` (safe transactional DB cascade + staged physical PDF removal), and `GET /api/v1/documents/storage/reconciliation` (read-only dry-run audit).
+- `POST /api/v1/documents/compare` — Deterministically aligns and diffs persisted PostgreSQL passages across two versions of the same document family (`same_family`) or arbitrary uploaded PDFs (`cross_document`) without LLM inference. Classifies `modified`, `added`, `removed`, `unchanged`, and `reordered` passages with word-level `diffSegments` and verified `chunkId`/`pageNumber`/`sectionReference` provenance.
+- `POST /api/v1/copilot/` — Domain-isolated (`legal` default or `academic`) hybrid pgvector HNSW + FTS + RRF + cross-encoder retrieval, multi-turn follow-up contextualisation, Unicode/math normalization, verbatim quotation + source-page verification (including split words, ligatures, clipped leading sentences, multi-segment ellipsis/sentence quotes, numeric/negation/loop integrity guards, and same-page straddling chunks), diagnostic retry with partial verified-citation disclosure or grounded verification abstention fallback, and fail-closed HTTP `502` on hard integrity/schema/provider failures.
 - `POST /api/v1/claims/extract` — Structured claim extraction with verbatim source substring check (`verbatimVerified`).
 - `POST /api/v1/policy-audit/` — Obligation batching, `OLLAMA_NUM_CTX`-bounded policy windowing, deterministic clause-candidate verification on misses, and verbatim policy excerpt validation.
 - `POST /api/v1/findings/compare` — Separate semantic vs. legal classification combined with deterministic jurisdiction and half-open `[effective_from, effective_until)` applicability checks.
@@ -343,12 +345,12 @@ Set-Location backend
 Frontend unit tests, TypeScript check, and production build from the repository root:
 
 ```powershell
-npx tsx --test src/lib/copilotCitationState.test.ts src/lib/api.test.ts
+node --test src/lib/api.test.ts src/lib/copilotCitationState.test.ts
 npm run lint
 npm run build
 ```
 
-Note that mocked pytest and Node `tsx` unit tests isolate retrieval/Ollama/fetch boundaries, whereas end-to-end verification requires running PostgreSQL (`pgvector`), Ollama (`qwen2.5:3b`), FastAPI, and Vite together.
+Note that mocked pytest (`179` tests) and Node `*.test.ts` unit tests (`15` tests) isolate database/retrieval/Ollama/fetch boundaries, whereas end-to-end verification requires running PostgreSQL (`pgvector`), Ollama (`qwen2.5:3b`), FastAPI, and Vite together.
 
 See [docs/migration-audit.md](docs/migration-audit.md) for the pre-change baseline, [docs/architecture.md](docs/architecture.md) for system architecture, [docs/api-design.md](docs/api-design.md) for endpoint contracts, [docs/database-schema.md](docs/database-schema.md) for PostgreSQL schema/migrations, and [docs/evaluation-methodology.md](docs/evaluation-methodology.md) for the evaluation plan.
 
@@ -359,8 +361,8 @@ See [docs/migration-audit.md](docs/migration-audit.md) for the pre-change baseli
 1. **Single shared API token:** Security relies on one shared `STASIS_API_TOKEN` (`X-Stasis-Api-Key`); user accounts, sessions, and role-based access control (RBAC) are not implemented.
 2. **No scanned-PDF OCR:** Only text-extractable PDFs are supported; image-only/scanned PDFs return HTTP `422`.
 3. **Unimplemented persistence (`HTTP 501`):** Stored claims (`/api/v1/claims/`), stored findings (`/api/v1/findings/`), and asynchronous job queues (`/api/v1/analysis/jobs`) return HTTP `501`.
-4. **Illustrative static preview modules:** Knowledge Graph, Multilingual/Benchmark tables, Temporal/Regulatory Change timeline tabs, and the initial Workflow Trace sample in the UI are static previews (labeled in-app) rather than live backend pipelines.
-5. **Local `qwen2.5:3b` model constraints:** CPU inference adds multi-second latency per query, and 3B model reasoning limits can occasionally miss subtle legal threshold comparisons or trigger fail-closed HTTP `502` validation rejections rather than passing unverified output.
+4. **Illustrative static preview modules:** Temporal/Regulatory Change timeline tabs (inside **Legal Tools**) and the initial Workflow Trace sample in the UI are illustrative previews (explicitly separated from live uploaded PDFs) rather than live backend pipelines.
+5. **Local `qwen2.5:3b` model constraints:** CPU inference adds multi-second latency per query, and 3B model reasoning limits can occasionally trigger verification retries, `Partial citation verification` disclosure, grounded abstention fallback, or fail-closed HTTP `502` rejections when hard integrity or schema checks fail.
 6. **Legal PDF corpus evaluation:** No standalone statutory legal PDF corpus has been evaluated live against PostgreSQL yet (the live instance currently holds only the academic test paper `attention-is-all-you-need.pdf`; legal chunking and temporal filtering are verified via mocked tests and JSON payload endpoints).
 
 ## Corpus and source-data caution
