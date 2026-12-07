@@ -63,3 +63,45 @@ def test_document_chunk_route_returns_not_found_for_unknown_document() -> None:
         app.dependency_overrides.clear()
 
     assert response.status_code == 404
+
+
+def test_v1_health_runs_database_probe_in_threadpool_without_disclosing_secrets(
+    monkeypatch, caplog
+) -> None:
+    from pydantic import SecretStr
+
+    from app.api.v1 import router as v1_router
+    from app.core.config import settings
+
+    threadpool_calls: list[str] = []
+    real_run_in_threadpool = v1_router.run_in_threadpool
+
+    async def _spy_threadpool(func, *args, **kwargs):
+        threadpool_calls.append(getattr(func, "__name__", repr(func)))
+        return await real_run_in_threadpool(func, *args, **kwargs)
+
+    monkeypatch.setattr(v1_router, "run_in_threadpool", _spy_threadpool)
+    monkeypatch.setattr(
+        settings,
+        "DATABASE_URL",
+        SecretStr("postgresql+psycopg://user:secret-db-pass@localhost:5432/stasis"),
+    )
+    monkeypatch.setattr(
+        v1_router,
+        "verify_postgres_connection",
+        lambda: {"connected": False, "vector_extension_available": False},
+    )
+
+    caplog.clear()
+    response = client.get("/api/v1/health")
+    assert response.status_code == 200
+    assert len(threadpool_calls) == 1
+    payload = response.json()
+    assert set(payload.keys()) == {"status", "api_version", "database", "services"}
+    assert payload["status"] == "degraded"
+    assert payload["database"] == {
+        "connected": False,
+        "vector_extension_available": False,
+    }
+    assert "secret-db-pass" not in response.text
+    assert "secret-db-pass" not in caplog.text

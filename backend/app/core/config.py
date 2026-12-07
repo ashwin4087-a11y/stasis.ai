@@ -60,6 +60,7 @@ class Settings(BaseSettings):
 
     # PostgreSQL + pgvector connection string
     DATABASE_URL: SecretStr = SecretStr("")
+    DB_CONNECT_TIMEOUT_SECONDS: int = Field(default=5, gt=0)
 
     # Local storage path for uploaded legal PDFs (gitignored)
     STORAGE_DIR: str = "./storage"

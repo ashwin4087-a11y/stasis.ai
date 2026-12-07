@@ -1,6 +1,7 @@
 import logging
 from collections.abc import Generator
 from functools import lru_cache
+from urllib.parse import urlsplit
 
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine
@@ -26,8 +27,14 @@ def get_engine() -> Engine:
         raise BackendConfigurationError("DATABASE_URL is invalid.") from exc
     if not database_url:
         raise BackendConfigurationError("DATABASE_URL is not configured.")
+    scheme = urlsplit(database_url).scheme.lower()
+    engine_kwargs: dict[str, object] = {"pool_pre_ping": True, "future": True}
+    if scheme == "postgresql" or scheme.startswith("postgresql+"):
+        engine_kwargs["connect_args"] = {
+            "connect_timeout": settings.DB_CONNECT_TIMEOUT_SECONDS
+        }
     try:
-        return create_engine(database_url, pool_pre_ping=True, future=True)
+        return create_engine(database_url, **engine_kwargs)
     except ArgumentError as exc:
         raise BackendConfigurationError("DATABASE_URL is invalid.") from exc
 

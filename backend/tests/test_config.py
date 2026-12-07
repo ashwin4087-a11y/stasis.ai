@@ -245,3 +245,70 @@ def test_invalid_database_url_is_rejected_without_exposing_credentials(
         get_engine.cache_clear()
 
 
+def test_db_connect_timeout_validation_and_dialect_connect_args(
+    monkeypatch, caplog
+) -> None:
+    from fastapi.testclient import TestClient
+
+    from app.core import database
+    from app.core.config import settings
+    from app.main import create_app
+
+    default_cfg = Settings(_env_file=None)
+    assert default_cfg.DB_CONNECT_TIMEOUT_SECONDS == 5
+    custom_cfg = Settings(_env_file=None, DB_CONNECT_TIMEOUT_SECONDS=12)
+    assert custom_cfg.DB_CONNECT_TIMEOUT_SECONDS == 12
+
+    for bad_timeout in (0, -1):
+        with pytest.raises(ValidationError):
+            Settings(_env_file=None, DB_CONNECT_TIMEOUT_SECONDS=bad_timeout)
+
+    captured_calls: list[tuple[str, dict[str, object]]] = []
+    real_create_engine = database.create_engine
+
+    def _spy_create_engine(url: str, **kwargs: object):
+        captured_calls.append((url, kwargs))
+        if url.startswith("sqlite"):
+            return real_create_engine(url, **kwargs)
+        return "fake-engine"
+
+    monkeypatch.setattr(database, "create_engine", _spy_create_engine)
+    monkeypatch.setattr(
+        settings,
+        "DATABASE_URL",
+        SecretStr("postgresql+psycopg://user:secret-pass@localhost:5432/stasis"),
+    )
+    monkeypatch.setattr(settings, "DB_CONNECT_TIMEOUT_SECONDS", 9)
+    database.get_engine.cache_clear()
+    try:
+        assert database.get_engine() == "fake-engine"
+        assert captured_calls[-1][1]["connect_args"] == {"connect_timeout": 9}
+
+        # Non-PostgreSQL dialects must not receive libpq connect_timeout connect_args.
+        database.get_engine.cache_clear()
+        monkeypatch.setattr(settings, "DATABASE_URL", SecretStr("sqlite:///:memory:"))
+        engine = database.get_engine()
+        assert engine is not None
+        assert "connect_args" not in captured_calls[-1][1]
+        engine.dispose()
+    finally:
+        database.get_engine.cache_clear()
+
+    # Startup diagnostics warn on missing embedding/reranker config without logging secrets.
+    caplog.clear()
+    with caplog.at_level("WARNING"):
+        startup_cfg = Settings(
+            _env_file=None,
+            DATABASE_URL="postgresql://user:secret-pass@localhost:5432/stasis",
+            STASIS_API_TOKEN="super-secret-token",
+            SENTENCE_TRANSFORMER_MODEL_NAME="",
+            CROSS_ENCODER_MODEL_NAME="",
+        )
+        with TestClient(create_app(startup_cfg)):
+            pass
+    assert "SENTENCE_TRANSFORMER_MODEL_NAME is not configured" in caplog.text
+    assert "CROSS_ENCODER_MODEL_NAME is not configured" in caplog.text
+    assert "secret-pass" not in caplog.text
+    assert "super-secret-token" not in caplog.text
+
+

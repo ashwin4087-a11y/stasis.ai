@@ -35,6 +35,14 @@ async def _lifespan(application: FastAPI):
         raise BackendConfigurationError(
             "STASIS_API_TOKEN must be configured outside development."
         )
+    if not config.SENTENCE_TRANSFORMER_MODEL_NAME.strip():
+        logger.warning(
+            "SENTENCE_TRANSFORMER_MODEL_NAME is not configured; document upload and semantic retrieval will return HTTP 503."
+        )
+    if not config.CROSS_ENCODER_MODEL_NAME.strip():
+        logger.warning(
+            "CROSS_ENCODER_MODEL_NAME is not configured; cross-encoder reranking will return HTTP 503."
+        )
     if config.PRELOAD_LOCAL_MODELS:
         await run_in_threadpool(warmup_local_models)
     try:
