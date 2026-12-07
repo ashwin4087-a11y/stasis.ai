@@ -4,6 +4,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  createStasisApiClient,
+  resolveApiEndpoints,
   stasisApi,
   toIsoDateOrNull,
   toLegalDocument,
@@ -415,6 +417,81 @@ test('stasisApi.compareDocumentVersions posts to /documents/compare and propagat
           targetDocumentId: 'doc-v2',
         }),
       /missing-id/
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('same-origin proxy base URL resolves /health and /api/v1/health without sending browser secrets', async () => {
+  assert.deepEqual(resolveApiEndpoints('/api/v1'), {
+    apiBaseUrl: '/api/v1',
+    rootApiUrl: '',
+  });
+  assert.deepEqual(resolveApiEndpoints('/stasis/api/v1/'), {
+    apiBaseUrl: '/stasis/api/v1',
+    rootApiUrl: '/stasis',
+  });
+
+  const originalFetch = globalThis.fetch;
+  try {
+    const requests: { url: string; headers: Headers }[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      requests.push({
+        url: String(input),
+        headers: new Headers(init?.headers),
+      });
+      return new Response(JSON.stringify({ status: 'ok', items: [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }) as typeof fetch;
+
+    const proxyClient = createStasisApiClient({ apiBaseUrl: '/api/v1' });
+    await proxyClient.probeHealth('root');
+    await proxyClient.probeHealth('v1');
+    await proxyClient.listDocuments();
+
+    assert.equal(requests[0].url, '/health');
+    assert.equal(requests[1].url, '/api/v1/health');
+    assert.equal(requests[2].url, '/api/v1/documents/');
+    assert.equal(requests[0].headers.has('X-Stasis-Api-Key'), false);
+    assert.equal(requests[2].headers.has('X-Stasis-Api-Key'), false);
+
+    // Optional local dev token attaches X-Stasis-Api-Key; HTTP 401 guidance never leaks it.
+    const devTokenClient = createStasisApiClient({
+      apiBaseUrl: '/api/v1',
+      apiToken: 'local-dev-secret',
+    });
+    await devTokenClient.listDocuments();
+    assert.equal(requests[3].headers.get('X-Stasis-Api-Key'), 'local-dev-secret');
+
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ detail: 'Invalid or missing API key.' }), {
+        status: 401,
+        headers: { 'Content-Type': 'application/json' },
+      })) as typeof fetch;
+
+    await assert.rejects(
+      () => proxyClient.listDocuments(),
+      (error: Error) => {
+        assert.match(error.message, /HTTP 401/);
+        assert.match(error.message, /X-Stasis-Api-Key/);
+        assert.match(error.message, /reverse proxy/i);
+        assert.doesNotMatch(error.message, /local-dev-secret/);
+        return true;
+      }
+    );
+
+    globalThis.fetch = (async () =>
+      new Response('<html>Unauthorized</html>', {
+        status: 401,
+        headers: { 'Content-Type': 'text/html' },
+      })) as typeof fetch;
+
+    await assert.rejects(
+      () => proxyClient.listDocuments(),
+      /API authentication failed \(HTTP 401\).*X-Stasis-Api-Key/
     );
   } finally {
     globalThis.fetch = originalFetch;

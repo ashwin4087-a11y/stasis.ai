@@ -151,7 +151,7 @@ npm run dev
 
 Configure `VITE_STASIS_API_BASE_URL` (default `http://localhost:8000/api/v1`) and any required frontend settings using the root `.env.example`. Open the local URL printed by Vite (`http://localhost:5173`).
 
-**Security note:** values bundled into frontend environment variables are visible in the browser. Never put production secrets or private API tokens in frontend build variables.
+**Security note:** values bundled into frontend environment variables (`VITE_*`) are visible in the browser. Never put production secrets or `STASIS_API_TOKEN` in frontend build variables; for production, serve `dist/` and proxy `/api/v1/*` behind a same-origin TLS reverse proxy as documented in [docs/deployment.md](docs/deployment.md).
 
 ## Tests and build
 
@@ -187,4 +187,4 @@ STASIS.ai is a research aid, not a legal authority or a substitute for professio
 
 ## Further documentation
 
-See [docs/architecture.md](docs/architecture.md), [docs/api-design.md](docs/api-design.md), [docs/database-schema.md](docs/database-schema.md), and [docs/evaluation-methodology.md](docs/evaluation-methodology.md) for implementation details.
+See [docs/deployment.md](docs/deployment.md), [docs/architecture.md](docs/architecture.md), [docs/api-design.md](docs/api-design.md), [docs/database-schema.md](docs/database-schema.md), and [docs/evaluation-methodology.md](docs/evaluation-methodology.md) for implementation and production deployment details.

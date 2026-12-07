@@ -1,5 +1,6 @@
 from contextlib import asynccontextmanager
 import logging
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
@@ -26,6 +27,24 @@ from app.services.llm_service import (
 
 setup_logging()
 logger = logging.getLogger(__name__)
+_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+
+
+def _is_insecure_production_origin(origin: str) -> bool:
+    """Return True when an origin uses non-HTTPS transport or a loopback hostname."""
+    parsed = urlsplit(origin.strip())
+    hostname = (parsed.hostname or "").lower()
+    return parsed.scheme.lower() != "https" or not hostname or hostname in _LOOPBACK_HOSTS
+
+
+def _is_non_loopback_http_url(raw_url: str) -> bool:
+    """Return True when a configured service URL uses plaintext HTTP to a non-loopback host."""
+    cleaned = raw_url.strip()
+    if not cleaned:
+        return False
+    parsed = urlsplit(cleaned)
+    hostname = (parsed.hostname or "").lower()
+    return parsed.scheme.lower() == "http" and bool(hostname) and hostname not in _LOOPBACK_HOSTS
 
 
 @asynccontextmanager
@@ -35,6 +54,15 @@ async def _lifespan(application: FastAPI):
         raise BackendConfigurationError(
             "STASIS_API_TOKEN must be configured outside development."
         )
+    if not config.is_development:
+        if any(_is_insecure_production_origin(origin) for origin in config.ALLOWED_ORIGINS):
+            logger.warning(
+                "ALLOWED_ORIGINS includes non-HTTPS or localhost origins outside development; restrict ALLOWED_ORIGINS to explicit HTTPS deployment origins."
+            )
+        if _is_non_loopback_http_url(config.OLLAMA_BASE_URL):
+            logger.warning(
+                "OLLAMA_BASE_URL uses plaintext HTTP for a non-loopback host outside development; use HTTPS or private loopback transport."
+            )
     if not config.SENTENCE_TRANSFORMER_MODEL_NAME.strip():
         logger.warning(
             "SENTENCE_TRANSFORMER_MODEL_NAME is not configured; document upload and semantic retrieval will return HTTP 503."

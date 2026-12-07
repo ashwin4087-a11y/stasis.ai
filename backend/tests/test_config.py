@@ -312,3 +312,49 @@ def test_db_connect_timeout_validation_and_dialect_connect_args(
     assert "super-secret-token" not in caplog.text
 
 
+def test_production_startup_warnings_flag_insecure_origins_and_remote_http_ollama(
+    caplog,
+) -> None:
+    from fastapi.testclient import TestClient
+
+    from app.main import create_app
+
+    # Non-development mode warns on default http://localhost origins and remote plaintext Ollama
+    # without disclosing credentials, tokens, or raw URLs.
+    caplog.clear()
+    with caplog.at_level("WARNING"):
+        insecure_prod = Settings(
+            _env_file=None,
+            ENVIRONMENT="production",
+            DATABASE_URL="postgresql://user:prod-db-secret@db.internal:5432/stasis",
+            STASIS_API_TOKEN="prod-api-secret",
+            OLLAMA_BASE_URL="http://ollama-user:ollama-pass@ollama.internal:11434",
+            SENTENCE_TRANSFORMER_MODEL_NAME="sentence-transformers/all-MiniLM-L6-v2",
+            CROSS_ENCODER_MODEL_NAME="cross-encoder/ms-marco-MiniLM-L-6-v2",
+        )
+        with TestClient(create_app(insecure_prod)):
+            pass
+
+    assert "ALLOWED_ORIGINS includes non-HTTPS or localhost origins" in caplog.text
+    assert "OLLAMA_BASE_URL uses plaintext HTTP for a non-loopback host" in caplog.text
+    for secret in ("prod-db-secret", "prod-api-secret", "ollama-pass", "ollama.internal"):
+        assert secret not in caplog.text
+
+    # Hardened production posture (HTTPS origin or empty same-origin CORS + loopback/HTTPS Ollama)
+    # emits no production transport warnings.
+    caplog.clear()
+    with caplog.at_level("WARNING"):
+        hardened_prod = Settings(
+            _env_file=None,
+            ENVIRONMENT="production",
+            STASIS_API_TOKEN="prod-api-secret",
+            ALLOWED_ORIGINS=["https://stasis.example.com"],
+            OLLAMA_BASE_URL="http://127.0.0.1:11434",
+            SENTENCE_TRANSFORMER_MODEL_NAME="sentence-transformers/all-MiniLM-L6-v2",
+            CROSS_ENCODER_MODEL_NAME="cross-encoder/ms-marco-MiniLM-L-6-v2",
+        )
+        with TestClient(create_app(hardened_prod)):
+            pass
+
+    assert "ALLOWED_ORIGINS includes non-HTTPS or localhost origins" not in caplog.text
+    assert "OLLAMA_BASE_URL uses plaintext HTTP for a non-loopback host" not in caplog.text
