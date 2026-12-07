@@ -50,7 +50,7 @@ export const ArchitectureBlueprintView: React.FC = () => {
             type="button"
             disabled={isProbing}
             onClick={() => void handleRunHealthProbe('GET /api/v1/health')}
-            className="button-xsm py-2 px-3 bg-[var(--action-primary)] hover:opacity-90 disabled:opacity-50 text-[var(--text-primary)] rounded-lg cursor-pointer"
+            className="button-xsm py-2 px-3 bg-[var(--action-primary)] hover:bg-[var(--surface-forest-elevated)] disabled:opacity-50 text-[var(--text-on-dark)] rounded-lg cursor-pointer"
           >
             {isProbing ? 'Checking...' : 'Check API & database'}
           </button>
@@ -69,7 +69,7 @@ export const ArchitectureBlueprintView: React.FC = () => {
         {probeError && (
           <div
             role="alert"
-            className="p-3 rounded-lg bg-[var(--surface-card-inset)] border border-[var(--action-primary)] caption-2 text-[var(--action-primary)]"
+            className="p-3 rounded-lg bg-[var(--surface-card-inset)] border border-[var(--border-sand)] caption-2 text-[var(--text-alert)]"
           >
             {probeError}
           </div>
@@ -81,7 +81,7 @@ export const ArchitectureBlueprintView: React.FC = () => {
               <span>{healthProbeResult.endpoint}</span>
               <span>Checked {healthProbeResult.checkedAt.slice(11, 19)} UTC</span>
             </div>
-            <pre className="p-4 bg-[var(--surface-footer)] text-[var(--text-secondary)] border border-[var(--border-subtle)] rounded-lg caption-2 font-mono whitespace-pre-wrap break-words">
+            <pre className="p-4 bg-[var(--surface-card-inset)] text-[var(--text-primary)] border border-[var(--border-subtle)] rounded-lg caption-2 font-mono whitespace-pre-wrap break-words">
               {JSON.stringify(healthProbeResult.payload, null, 2)}
             </pre>
           </div>

@@ -1,3 +1,10 @@
+export type WorkspaceSectionId =
+  | 'documents'
+  | 'research'
+  | 'comparison'
+  | 'tools'
+  | 'system';
+
 export interface LegalDocument {
   id: string;
   title: string;

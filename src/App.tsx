@@ -16,17 +16,9 @@ import {
   ResearchCollection,
   ResearchDomain,
   StatutoryObligation,
+  WorkspaceSectionId,
 } from './types/stasis';
-import {
-  EditorialLandingView,
-  type WorkspaceSectionId,
-} from './components/layout/EditorialLandingView';
 
-const WorkspaceOverviewView = lazy(() =>
-  import('./components/WorkspaceOverviewView').then((m) => ({
-    default: m.WorkspaceOverviewView,
-  }))
-);
 const ComparisonViewer = lazy(() =>
   import('./components/ComparisonViewer').then((m) => ({
     default: m.ComparisonViewer,
@@ -37,14 +29,14 @@ const DocumentIntelligenceView = lazy(() =>
     default: m.DocumentIntelligenceView,
   }))
 );
-const RegulatoryTemporalObligationsView = lazy(() =>
-  import('./components/RegulatoryTemporalObligationsView').then((m) => ({
-    default: m.RegulatoryTemporalObligationsView,
-  }))
-);
 const CopilotAndAgentsView = lazy(() =>
   import('./components/CopilotAndAgentsView').then((m) => ({
     default: m.CopilotAndAgentsView,
+  }))
+);
+const SecondaryToolsView = lazy(() =>
+  import('./components/SecondaryToolsView').then((m) => ({
+    default: m.SecondaryToolsView,
   }))
 );
 const ArchitectureBlueprintView = lazy(() =>
@@ -55,16 +47,13 @@ const ArchitectureBlueprintView = lazy(() =>
 import { useMotion } from './providers/MotionProvider';
 import { BrandLogo } from './components/shared/BrandLogo';
 import {
-  SquaresFour,
   FileText,
   Scales,
   ChatCircleText,
-  ShieldCheck,
-  FlowArrow,
+  Wrench,
   Pulse,
   List,
   X,
-  ArrowLeft,
 } from '@phosphor-icons/react';
 
 const COLLECTIONS_STORAGE_KEY = 'stasis.researchCollections.v1';
@@ -93,18 +82,16 @@ function loadStoredCollections(): ResearchCollection[] {
 }
 
 export default function App() {
-  const [viewMode, setViewMode] = useState<'landing' | 'workspace'>('landing');
   const [activeSection, setActiveSection] =
-    useState<WorkspaceSectionId>('overview');
+    useState<WorkspaceSectionId>('documents');
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState<boolean>(false);
 
-  const [documents, setDocuments] =
-    useState<LegalDocument[]>(INITIAL_DOCUMENTS);
-  const [claims, setClaims] = useState<LegalClaim[]>(INITIAL_CLAIMS);
-  const [findings, setFindings] = useState<LegalFinding[]>(INITIAL_FINDINGS);
-  const [selectedFindingId, setSelectedFindingId] = useState<string>(
-    INITIAL_FINDINGS[0]?.id || 'FND-001'
-  );
+  // Live backend PDFs and session outputs are strictly separated from static demonstration fixtures.
+  const [liveDocuments, setLiveDocuments] = useState<LegalDocument[]>([]);
+  const [liveClaims, setLiveClaims] = useState<LegalClaim[]>([]);
+  const [liveFindings, setLiveFindings] = useState<LegalFinding[]>([]);
+  const [showSampleCorpus, setShowSampleCorpus] = useState<boolean>(false);
+  const [selectedFindingId, setSelectedFindingId] = useState<string>('');
   const [obligations, setObligations] =
     useState<StatutoryObligation[]>(INITIAL_OBLIGATIONS);
   const [collections, setCollections] =
@@ -132,21 +119,19 @@ export default function App() {
         const response = await stasisApi.listDocuments();
         if (!active) return;
         setBackendLoadError(null);
-        if (!Array.isArray(response.items) || response.items.length === 0) {
+        if (!Array.isArray(response.items)) {
           return;
         }
         const persisted = response.items.map(toLegalDocument);
-        setDocuments((prev) => {
+        setLiveDocuments((prev) => {
           const prevById = new Map(prev.map((doc) => [doc.id, doc]));
-          const hydrated = persisted.map((doc) => {
+          return persisted.map((doc) => {
             const existing = prevById.get(doc.id);
             if (existing && existing.provisions.length > 0 && doc.provisions.length === 0) {
               return { ...doc, provisions: existing.provisions };
             }
             return doc;
           });
-          const hydratedIds = new Set(hydrated.map((doc) => doc.id));
-          return [...hydrated, ...prev.filter((doc) => !hydratedIds.has(doc.id))];
         });
       } catch (err) {
         if (!active) return;
@@ -164,15 +149,6 @@ export default function App() {
 
   const { scrollToTop } = useMotion();
 
-  const handleEnterWorkspace = (targetSection?: WorkspaceSectionId) => {
-    if (targetSection) {
-      setActiveSection(targetSection);
-    }
-    setViewMode('workspace');
-    setMobileSidebarOpen(false);
-    scrollToTop();
-  };
-
   const handleSelectWorkspaceSection = (section: WorkspaceSectionId) => {
     setActiveSection(section);
     setMobileSidebarOpen(false);
@@ -184,7 +160,7 @@ export default function App() {
     status: LegalFinding['reviewStatus'],
     notes?: string
   ) => {
-    setFindings((prev) =>
+    setLiveFindings((prev) =>
       prev.map((f) =>
         f.id === id
           ? { ...f, reviewStatus: status, reviewerNotes: notes ?? f.reviewerNotes }
@@ -194,11 +170,12 @@ export default function App() {
   };
 
   const handleAddClaim = (newClaim: LegalClaim) => {
-    setClaims((prev) => [newClaim, ...prev]);
+    setLiveClaims((prev) => [newClaim, ...prev]);
   };
 
   const handleAddDocument = (newDoc: LegalDocument) => {
-    setDocuments((prev) => {
+    if (newDoc.type !== 'Uploaded PDF') return;
+    setLiveDocuments((prev) => {
       const existing = prev.find((document) => document.id === newDoc.id);
       const mergedDoc =
         existing && existing.provisions.length > 0 && newDoc.provisions.length === 0
@@ -212,7 +189,7 @@ export default function App() {
   };
 
   const handleAddFinding = (newFinding: LegalFinding) => {
-    setFindings((prev) => [
+    setLiveFindings((prev) => [
       newFinding,
       ...prev.filter((item) => item.id !== newFinding.id),
     ]);
@@ -221,11 +198,13 @@ export default function App() {
 
   const handleDeleteDocument = async (documentId: string) => {
     await stasisApi.deleteDocument(documentId);
-    setDocuments((prev) => prev.filter((document) => document.id !== documentId));
+    setLiveDocuments((prev) =>
+      prev.filter((document) => document.id !== documentId)
+    );
     setCollections((prev) =>
       pruneDeletedDocumentFromCollections(prev, documentId)
     );
-    setFindings((prev) => {
+    setLiveFindings((prev) => {
       const remaining = prev.filter(
         (item) =>
           item.documentA.docId !== documentId &&
@@ -286,6 +265,13 @@ export default function App() {
     handleSelectWorkspaceSection('research');
   };
 
+  const handleOpenDocumentInCopilot = (doc: LegalDocument) => {
+    if (doc.type === 'Uploaded PDF') {
+      setActiveCollectionId(null);
+    }
+    handleSelectWorkspaceSection('research');
+  };
+
   const handleUpdateObligationsWithAudit = (
     auditResults: {
       obligationId: string;
@@ -313,18 +299,7 @@ export default function App() {
     );
   };
 
-  const uploadedDocumentCount = documents.filter(
-    (doc) => doc.type === 'Uploaded PDF'
-  ).length;
-
-  if (viewMode === 'landing') {
-    return (
-      <EditorialLandingView
-        onEnterWorkspace={handleEnterWorkspace}
-        documentCount={uploadedDocumentCount}
-      />
-    );
-  }
+  const uploadedDocumentCount = liveDocuments.length;
 
   const primaryNavItems: {
     id: WorkspaceSectionId;
@@ -332,11 +307,6 @@ export default function App() {
     icon: React.FC<{ size?: number; className?: string }>;
     badgeCount?: number;
   }[] = [
-    {
-      id: 'overview',
-      label: 'Workspace',
-      icon: SquaresFour,
-    },
     {
       id: 'documents',
       label: 'Documents',
@@ -352,17 +322,7 @@ export default function App() {
       id: 'comparison',
       label: 'Comparison',
       icon: Scales,
-      badgeCount: findings.length,
-    },
-    {
-      id: 'temporal_compliance',
-      label: 'Policy Audit',
-      icon: ShieldCheck,
-    },
-    {
-      id: 'agents',
-      label: 'Agent Workflow',
-      icon: FlowArrow,
+      badgeCount: liveFindings.length > 0 ? liveFindings.length : undefined,
     },
   ];
 
@@ -370,8 +330,12 @@ export default function App() {
     id: WorkspaceSectionId;
     label: string;
     icon: React.FC<{ size?: number; className?: string }>;
-    badgeCount?: number;
   }[] = [
+    {
+      id: 'tools',
+      label: 'Legal Tools',
+      icon: Wrench,
+    },
     {
       id: 'system',
       label: 'System Status',
@@ -386,11 +350,10 @@ export default function App() {
     const found =
       primaryNavItems.find((i) => i.id === section) ||
       secondaryNavItems.find((i) => i.id === section);
-    return found?.label || 'Workspace';
+    return found?.label || 'Documents';
   };
 
-  const isCopilotViewport =
-    activeSection === 'research' || activeSection === 'agents';
+  const isCopilotViewport = activeSection === 'research';
 
   return (
     <div
@@ -398,10 +361,9 @@ export default function App() {
         isCopilotViewport ? 'h-[100dvh] overflow-hidden' : 'min-h-screen'
       }`}
     >
-      {/* Skip to content link (B10 requirement) */}
       <a
         href="#workspace-main-content"
-        className="sr-only focus:not-sr-only focus:fixed focus:top-4 focus:left-4 focus:z-50 focus:bg-[var(--surface-forest)] focus:text-[var(--text-primary)] focus:py-2 focus:px-3 focus:rounded-lg focus:border focus:border-[var(--action-primary)] button-sm"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-4 focus:left-4 focus:z-50 focus:bg-[var(--surface-nav)] focus:text-[var(--text-on-dark)] focus:py-2 focus:px-3 focus:rounded-lg focus:border focus:border-[var(--accent-gold)] button-sm"
       >
         Skip to workspace content
       </a>
@@ -410,48 +372,40 @@ export default function App() {
         <div
           onClick={() => setMobileSidebarOpen(false)}
           aria-hidden="true"
-          className="fixed inset-0 z-30 bg-black/50 lg:hidden"
+          className="fixed inset-0 z-30 bg-black/45 lg:hidden"
         />
       )}
 
-      {/* Dashboard Sidebar (Deep Forest Navigation hierarchy with Sand Beige active indicator) */}
+      {/* Forest Green (#123D32) Anchored Navigation Sidebar */}
       <aside
         aria-label="Workspace navigation"
-        className={`fixed inset-y-0 left-0 z-40 w-[264px] bg-[var(--surface-nav)] text-[var(--text-primary)] border-r border-[var(--border-forest)] flex flex-col justify-between transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] lg:static lg:translate-x-0 shrink-0 ${
+        className={`fixed inset-y-0 left-0 z-40 w-[256px] bg-[var(--surface-nav)] text-[var(--text-on-dark)] border-r border-[var(--border-forest)] flex flex-col justify-between transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] lg:static lg:translate-x-0 shrink-0 ${
           isCopilotViewport ? 'h-full overflow-y-auto' : ''
-        } ${
-          mobileSidebarOpen ? 'translate-x-0' : '-translate-x-full'
-        }`}
+        } ${mobileSidebarOpen ? 'translate-x-0' : '-translate-x-full'}`}
       >
-        <div className="p-6 space-y-6">
-          {/* Official BrandLogo Lockup */}
+        <div className="p-5 space-y-6">
           <div className="flex items-center justify-between pb-4 border-b border-[var(--border-forest)]">
-            <div className="space-y-1">
-              <BrandLogo
-                size="md"
-                onClick={() => {
-                  setViewMode('landing');
-                  scrollToTop();
-                }}
-                ariaLabel="Return to STASIS.ai home"
-              />
-            </div>
+            <BrandLogo
+              size="md"
+              onClick={() => handleSelectWorkspaceSection('documents')}
+              ariaLabel="STASIS.ai Documents workspace"
+            />
             <button
               type="button"
               onClick={() => setMobileSidebarOpen(false)}
-              className="lg:hidden p-2 text-[var(--text-secondary)] hover:text-[var(--text-primary)] bg-[var(--surface-forest)] rounded-lg active:scale-[0.98] transition-[transform,opacity] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer"
+              className="lg:hidden p-2 text-[var(--text-on-dark-muted)] hover:text-[var(--text-on-dark)] bg-[var(--surface-forest)] rounded-lg cursor-pointer"
               aria-label="Close navigation menu"
             >
               <X size={18} />
             </button>
           </div>
 
-          {/* Primary Navigation */}
+          {/* Primary Research Workflow */}
           <div className="space-y-2">
-            <div className="px-2 caption-4 font-mono text-[var(--text-metadata)]">
-              WORKSPACE
+            <div className="px-2 caption-4 font-mono text-[var(--text-on-dark-muted)]/75">
+              RESEARCH
             </div>
-            <nav aria-label="Primary modules" className="space-y-1">
+            <nav aria-label="Primary research workflow" className="space-y-1">
               {primaryNavItems.map((item) => {
                 const Icon = item.icon;
                 const isActive = activeSection === item.id;
@@ -461,30 +415,30 @@ export default function App() {
                     type="button"
                     aria-current={isActive ? 'page' : undefined}
                     onClick={() => handleSelectWorkspaceSection(item.id)}
-                    className={`w-full flex items-center justify-between py-2 px-3 rounded-lg button-xsm active:scale-[0.98] transition-[transform,opacity,background-color,border-color] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--action-primary)] ${
+                    className={`w-full flex items-center justify-between py-2.5 px-3 rounded-lg button-xsm transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-gold)] ${
                       isActive
-                        ? 'bg-[var(--surface-forest)] text-[var(--text-primary)] border border-[var(--border-sand)]/40'
-                        : 'text-[var(--text-secondary)]/85 hover:bg-[var(--surface-forest)]/60 hover:text-[var(--text-primary)] border border-transparent'
+                        ? 'bg-[var(--surface-forest)] text-[var(--text-on-dark)] border border-[var(--accent-gold)]/70'
+                        : 'text-[var(--text-on-dark-muted)] hover:bg-[var(--surface-nav-hover)] hover:text-[var(--text-on-dark)] border border-transparent'
                     }`}
                   >
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2.5">
                       <span
-                        className={`w-1.5 h-1.5 rounded-full transition-colors duration-300 ${
-                          isActive ? 'bg-[var(--border-sand)]' : 'bg-transparent'
+                        className={`w-1.5 h-1.5 rounded-full transition-colors ${
+                          isActive ? 'bg-[var(--accent-gold)]' : 'bg-transparent'
                         }`}
                       />
                       <Icon
                         size={16}
                         className={
                           isActive
-                            ? 'text-[var(--border-sand)]'
-                            : 'text-[var(--text-metadata)]'
+                            ? 'text-[var(--accent-gold)]'
+                            : 'text-[var(--text-on-dark-muted)]'
                         }
                       />
                       <span className="whitespace-nowrap">{item.label}</span>
                     </div>
                     {item.badgeCount !== undefined && (
-                      <span className="caption-4 font-mono text-[var(--text-secondary)]">
+                      <span className="caption-4 font-mono text-[var(--text-on-dark-muted)]">
                         {item.badgeCount}
                       </span>
                     )}
@@ -494,12 +448,12 @@ export default function App() {
             </nav>
           </div>
 
-          {/* Secondary Navigation */}
+          {/* Secondary Tools & System */}
           <div className="pt-4 border-t border-[var(--border-forest)] space-y-2">
-            <div className="px-2 caption-4 font-mono text-[var(--text-metadata)]">
-              SYSTEM
+            <div className="px-2 caption-4 font-mono text-[var(--text-on-dark-muted)]/75">
+              TOOLS &amp; SYSTEM
             </div>
-            <nav aria-label="Advanced modules" className="space-y-1">
+            <nav aria-label="Secondary tools and diagnostics" className="space-y-1">
               {secondaryNavItems.map((item) => {
                 const Icon = item.icon;
                 const isActive = activeSection === item.id;
@@ -509,33 +463,28 @@ export default function App() {
                     type="button"
                     aria-current={isActive ? 'page' : undefined}
                     onClick={() => handleSelectWorkspaceSection(item.id)}
-                    className={`w-full flex items-center justify-between py-2 px-3 rounded-lg button-xsm active:scale-[0.98] transition-[transform,opacity,background-color,border-color] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--action-primary)] ${
+                    className={`w-full flex items-center justify-between py-2 px-3 rounded-lg button-xsm transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-gold)] ${
                       isActive
-                        ? 'bg-[var(--surface-forest)] text-[var(--text-primary)] border border-[var(--border-sand)]/40'
-                        : 'text-[var(--text-secondary)]/85 hover:bg-[var(--surface-forest)]/60 hover:text-[var(--text-primary)] border border-transparent'
+                        ? 'bg-[var(--surface-forest)] text-[var(--text-on-dark)] border border-[var(--accent-gold)]/70'
+                        : 'text-[var(--text-on-dark-muted)] hover:bg-[var(--surface-nav-hover)] hover:text-[var(--text-on-dark)] border border-transparent'
                     }`}
                   >
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2.5">
                       <span
-                        className={`w-1.5 h-1.5 rounded-full transition-colors duration-300 ${
-                          isActive ? 'bg-[var(--border-sand)]' : 'bg-transparent'
+                        className={`w-1.5 h-1.5 rounded-full transition-colors ${
+                          isActive ? 'bg-[var(--accent-gold)]' : 'bg-transparent'
                         }`}
                       />
                       <Icon
                         size={16}
                         className={
                           isActive
-                            ? 'text-[var(--border-sand)]'
-                            : 'text-[var(--text-metadata)]'
+                            ? 'text-[var(--accent-gold)]'
+                            : 'text-[var(--text-on-dark-muted)]'
                         }
                       />
                       <span className="whitespace-nowrap">{item.label}</span>
                     </div>
-                    {item.badgeCount !== undefined && (
-                      <span className="caption-4 font-mono text-[var(--text-secondary)]">
-                        {item.badgeCount}
-                      </span>
-                    )}
                   </button>
                 );
               })}
@@ -543,85 +492,63 @@ export default function App() {
           </div>
         </div>
 
-        {/* Sidebar Footer */}
-        <div className="p-6 border-t border-[var(--border-forest)] space-y-3 bg-[var(--surface-nav)]">
-          <div className="caption-4 font-mono text-[var(--text-secondary)] space-y-1">
-            <div className="text-[var(--text-metadata)] font-semibold">
-              {activeCollection ? 'ACTIVE COLLECTION' : 'WORKSPACE SCOPE'}
+        {/* Sidebar Scope Summary */}
+        <div className="p-5 border-t border-[var(--border-forest)] bg-[var(--surface-nav)]">
+          <div className="caption-4 font-mono space-y-1">
+            <div className="text-[var(--accent-gold)] font-semibold">
+              {activeCollection ? 'ACTIVE COLLECTION' : 'INDEXED CORPUS'}
             </div>
-            <div className="truncate text-[var(--text-primary)]">
+            <div className="truncate text-[var(--text-on-dark)]">
               {activeCollection
                 ? `${activeCollection.name} (${activeCollection.domain})`
-                : `${uploadedDocumentCount} indexed PDF${uploadedDocumentCount === 1 ? '' : 's'} · ${collections.length} collections`}
+                : `${uploadedDocumentCount} live PDF${uploadedDocumentCount === 1 ? '' : 's'} · ${collections.length} collection${collections.length === 1 ? '' : 's'}`}
             </div>
           </div>
-
-          <button
-            type="button"
-            onClick={() => {
-              setViewMode('landing');
-              scrollToTop();
-            }}
-            className="w-full py-2 px-3 button-xsm text-[var(--text-secondary)] bg-[var(--surface-forest)] hover:bg-[var(--surface-forest-elevated)] border border-[var(--border-forest)] rounded-lg active:scale-[0.98] transition-[transform,opacity,background-color] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] flex items-center justify-center gap-2 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--action-primary)]"
-          >
-            <ArrowLeft size={14} />
-            <span>Home</span>
-          </button>
         </div>
       </aside>
 
-      {/* Main Content Area on Approved Dark Background (--surface-page: #181818) */}
+      {/* Main Warm Ivory (#F5F1E8) Workspace */}
       <div
-        className={`flex-1 flex flex-col min-w-0 ${
+        className={`flex-1 flex flex-col min-w-0 bg-[var(--surface-page)] ${
           isCopilotViewport ? 'min-h-0 h-full overflow-hidden' : ''
         }`}
       >
         {!isCopilotViewport && (
-          <header className="sticky top-0 z-30 flex items-center justify-between gap-4 px-6 py-3 bg-[var(--surface-nav)]/95 backdrop-blur-md border-b border-[var(--border-forest)]">
+          <header className="sticky top-0 z-30 flex items-center justify-between gap-4 px-6 py-3 bg-[var(--surface-card)]/95 backdrop-blur-md border-b border-[var(--border-card)]">
             <div className="flex items-center gap-3">
               <button
                 type="button"
                 onClick={() => setMobileSidebarOpen(true)}
-                className="lg:hidden p-2 text-[var(--text-primary)] bg-[var(--surface-forest)] border border-[var(--border-forest)] rounded-lg active:scale-[0.98] transition-[transform,opacity] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer"
+                className="lg:hidden p-2 text-[var(--text-on-dark)] bg-[var(--surface-nav)] border border-[var(--border-forest)] rounded-lg cursor-pointer"
                 aria-label="Open navigation menu"
               >
                 <List size={16} />
               </button>
-              <div className="lg:hidden">
-                <BrandLogo
-                  size="sm"
-                  onClick={() => handleSelectWorkspaceSection('overview')}
-                  ariaLabel="Workspace overview"
-                />
-              </div>
-              <div className="hidden sm:flex items-center gap-2.5">
-                <strong className="title-4 text-[var(--text-primary)]">
-                  {getSectionLabel(activeSection)}
-                </strong>
-                {activeCollection && (
-                  <span className="px-2 py-0.5 rounded-md bg-[var(--surface-forest)] border border-[var(--border-sand)]/30 caption-4 font-mono text-[var(--text-secondary)]">
-                    {activeCollection.name} · {activeCollection.domain}
-                  </span>
-                )}
-              </div>
+              <strong className="title-4 text-[var(--text-primary)]">
+                {getSectionLabel(activeSection)}
+              </strong>
+              {activeCollection && (
+                <span className="hidden sm:inline-block px-2 py-0.5 rounded-md bg-[var(--surface-card-inset)] border border-[var(--border-sand)] caption-4 font-mono text-[var(--text-metadata)]">
+                  {activeCollection.name} · {activeCollection.domain}
+                </span>
+              )}
             </div>
 
             <div className="flex items-center gap-3 shrink-0">
-              <span className="hidden md:inline-block caption-4 font-mono text-[var(--text-metadata)]">
+              <span className="hidden md:inline-block caption-4 font-mono text-[var(--text-muted)]">
                 {uploadedDocumentCount} indexed · {collections.length} collections
               </span>
               <button
                 type="button"
                 onClick={() => handleSelectWorkspaceSection('research')}
-                className="button-xsm py-2 px-3 text-[var(--text-primary)] bg-[var(--action-primary)] hover:opacity-90 rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
+                className="button-xsm py-2 px-3 text-[var(--text-on-dark)] bg-[var(--action-primary)] hover:bg-[var(--surface-forest-elevated)] rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
               >
-                Open Copilot
+                Ask Copilot
               </button>
             </div>
           </header>
         )}
 
-        {/* Active Workspace Screen Viewport */}
         <main
           id="workspace-main-content"
           className={
@@ -633,18 +560,18 @@ export default function App() {
           {backendLoadError && !isCopilotViewport && (
             <div
               role="status"
-              className="mb-6 p-3.5 rounded-xl bg-[var(--surface-card)] border border-[var(--border-card)] flex flex-wrap items-center justify-between gap-3 caption-2 text-[var(--text-secondary)]"
+              className="mb-6 p-3.5 rounded-xl bg-[var(--surface-card)] border border-[var(--border-sand)] flex flex-wrap items-center justify-between gap-3 caption-2 text-[var(--text-primary)]"
             >
               <span>
-                <strong className="text-[var(--text-primary)]">
+                <strong className="text-[var(--text-alert)]">
                   Backend connection unavailable:
                 </strong>{' '}
-                {backendLoadError} Showing illustrative static corpus items until FastAPI is reachable.
+                {backendLoadError} Upload and live Copilot queries require FastAPI on port 8000.
               </span>
               <button
                 type="button"
                 onClick={() => setBackendLoadError(null)}
-                className="button-xsm py-1 px-2.5 rounded-md bg-[var(--surface-card-inset)] border border-[var(--border-subtle)] text-[var(--text-primary)] cursor-pointer"
+                className="button-xsm py-1 px-2.5 rounded-md bg-[var(--surface-card-inset)] border border-[var(--border-card)] text-[var(--text-primary)] cursor-pointer"
               >
                 Dismiss
               </button>
@@ -662,55 +589,30 @@ export default function App() {
               </div>
             }
           >
-            {activeSection === 'overview' && (
-              <WorkspaceOverviewView
-                documents={documents}
-                collections={collections}
-                claims={claims}
-                findings={findings}
-                obligations={obligations}
-                onNavigate={handleSelectWorkspaceSection}
-              />
-            )}
-
             {activeSection === 'documents' && (
               <DocumentIntelligenceView
-                documents={documents}
-                claims={claims}
+                liveDocuments={liveDocuments}
+                sampleDocuments={INITIAL_DOCUMENTS}
+                showSamples={showSampleCorpus}
+                onToggleSamples={() => setShowSampleCorpus((prev) => !prev)}
                 collections={collections}
                 activeCollectionId={activeCollectionId}
-                onAddClaim={handleAddClaim}
                 onAddDocument={handleAddDocument}
                 onDeleteDocument={handleDeleteDocument}
                 onCreateCollection={handleCreateCollection}
                 onToggleCollectionDocument={handleToggleCollectionDocument}
                 onDeleteCollection={handleDeleteCollection}
                 onOpenCollectionInCopilot={handleOpenCollectionInCopilot}
+                onOpenDocumentInCopilot={handleOpenDocumentInCopilot}
               />
             )}
 
-            {(activeSection === 'comparison' || activeSection === 'findings') && (
-              <ComparisonViewer
-                documents={documents}
-                findings={findings}
-                selectedFindingId={selectedFindingId}
-                onSelectFindingId={setSelectedFindingId}
-                onAddFinding={handleAddFinding}
-                onAddDocument={handleAddDocument}
-                onUpdateFindingStatus={handleUpdateFindingStatus}
-                mode={activeSection === 'findings' ? 'findings' : 'comparison'}
-                onOpenInComparison={(findingId) => {
-                  setSelectedFindingId(findingId);
-                  handleSelectWorkspaceSection('comparison');
-                }}
-              />
-            )}
-
-            {(activeSection === 'research' || activeSection === 'agents') && (
+            {activeSection === 'research' && (
               <CopilotAndAgentsView
-                key={activeSection}
-                initialMode={activeSection === 'agents' ? 'agents' : 'copilot'}
-                documents={documents}
+                key="copilot-primary"
+                initialMode="copilot"
+                hideHeaderModeSwitch
+                documents={liveDocuments}
                 collections={collections}
                 activeCollectionId={activeCollectionId}
                 onSelectCollection={setActiveCollectionId}
@@ -718,10 +620,31 @@ export default function App() {
               />
             )}
 
-            {activeSection === 'temporal_compliance' && (
-              <RegulatoryTemporalObligationsView
-                regulatoryChanges={INITIAL_REGULATORY_CHANGES}
+            {activeSection === 'comparison' && (
+              <ComparisonViewer
+                documents={liveDocuments}
+                sampleDocuments={INITIAL_DOCUMENTS}
+                findings={liveFindings}
+                sampleFindings={INITIAL_FINDINGS}
+                selectedFindingId={selectedFindingId}
+                onSelectFindingId={setSelectedFindingId}
+                onAddFinding={handleAddFinding}
+                onAddDocument={handleAddDocument}
+                onUpdateFindingStatus={handleUpdateFindingStatus}
+              />
+            )}
+
+            {activeSection === 'tools' && (
+              <SecondaryToolsView
+                documents={liveDocuments}
+                collections={collections}
+                activeCollectionId={activeCollectionId}
+                onSelectCollection={setActiveCollectionId}
+                liveClaims={liveClaims}
+                sampleClaims={INITIAL_CLAIMS}
+                onAddClaim={handleAddClaim}
                 obligations={obligations}
+                regulatoryChanges={INITIAL_REGULATORY_CHANGES}
                 temporalSnapshots={INITIAL_TEMPORAL_SNAPSHOTS}
                 onUpdateObligationsWithAudit={handleUpdateObligationsWithAudit}
               />
@@ -731,22 +654,14 @@ export default function App() {
           </Suspense>
         </main>
 
-        {/* Institutional Legal Posture Footer with Official BrandLogo (omitted in full-viewport Copilot mode) */}
         {!isCopilotViewport && (
-          <footer className="mt-12 border-t border-[var(--border-subtle)] bg-[var(--surface-footer)] px-6 py-4 caption-2 text-[var(--text-secondary)]">
+          <footer className="mt-12 border-t border-[var(--border-card)] bg-[var(--surface-footer)] px-6 py-4 caption-2 text-[var(--text-secondary)]">
             <div className="max-w-[1320px] mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div className="flex items-center gap-3">
-                <BrandLogo
-                  size="sm"
-                  onClick={() => {
-                    setViewMode('landing');
-                    scrollToTop();
-                  }}
-                />
-                <span>STASIS.ai Workspace</span>
+              <div className="font-mono caption-4 text-[var(--text-primary)]">
+                STASIS.ai Research Workspace
               </div>
-              <div className="text-[var(--text-muted)]">
-                Evidence-grounded research output; verify against original source documents.
+              <div className="caption-4 text-[var(--text-muted)]">
+                Evidence-grounded output; verify citations against indexed source passages.
               </div>
             </div>
           </footer>
@@ -755,4 +670,3 @@ export default function App() {
     </div>
   );
 }
-

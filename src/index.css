@@ -3,7 +3,7 @@
 
 @layer base {
   html {
-    color-scheme: dark;
+    color-scheme: light;
   }
 
   body {
@@ -35,10 +35,10 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Subtle dark forest scrollbars (Firefox + Chromium/WebKit) */
+/* Subtle Sand & Deep Sage scrollbars (Firefox + Chromium/WebKit) */
 * {
   scrollbar-width: thin;
-  scrollbar-color: var(--stasis-forest-surface) transparent;
+  scrollbar-color: var(--border-card) transparent;
 }
 
 *::-webkit-scrollbar {
@@ -51,10 +51,10 @@
 }
 
 *::-webkit-scrollbar-thumb {
-  background: var(--stasis-forest-surface);
+  background: var(--border-card);
   border-radius: 9999px;
 }
 
 *::-webkit-scrollbar-thumb:hover {
-  background: #466859;
+  background: var(--surface-forest);
 }

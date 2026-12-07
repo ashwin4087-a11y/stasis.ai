@@ -41,6 +41,7 @@ interface CopilotAndAgentsViewProps {
   onSelectCollection: (collectionId: string | null) => void;
   onOpenMobileSidebar?: () => void;
   initialMode?: 'copilot' | 'agents';
+  hideHeaderModeSwitch?: boolean;
 }
 
 interface CopilotExchange {
@@ -83,6 +84,7 @@ export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
   onSelectCollection,
   onOpenMobileSidebar,
   initialMode = 'copilot',
+  hideHeaderModeSwitch = false,
 }) => {
   const uploadedDocuments = documents.filter(
     (doc) => doc.type === 'Uploaded PDF'
@@ -92,7 +94,7 @@ export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
 
   const [activeMode, setActiveMode] = useState<'copilot' | 'agents'>(initialMode);
   const [selectedDomain, setSelectedDomain] = useState<ResearchDomain>(
-    initialCollection?.domain ?? 'legal'
+    initialCollection?.domain ?? uploadedDocuments[0]?.domain ?? 'legal'
   );
   const [selectedDocumentIds, setSelectedDocumentIds] = useState<string[]>(
     initialCollection ? initialCollection.documentIds : []
@@ -467,25 +469,33 @@ export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
     collections.find((col) => col.id === activeCollectionId) || null;
   const inspectorSources = resolveInspectorSources(exchanges, selectedCitation);
 
+  const domainDocuments = uploadedDocuments.filter(
+    (doc) => (doc.domain || 'legal') === selectedDomain
+  );
+  const promptTargetTitle = domainDocuments[0]?.title;
+
   const suggestedPrompts =
     selectedDomain === 'academic'
       ? [
           {
-            title: 'No Recurrence',
-            subtitle: 'Why recurrence was replaced in the Transformer model',
+            title: 'Key Findings',
+            subtitle: promptTargetTitle
+              ? `Main contributions reported in ${promptTargetTitle}`
+              : 'Core findings and claims supported by the indexed papers',
             prompt:
-              'Why did the authors avoid recurrence in the Transformer architecture?',
+              'What are the main findings and contributions explicitly reported in the scoped paper?',
           },
           {
-            title: 'Scaled Attention',
-            subtitle: 'Dot-product attention and scaling formulation',
-            prompt: 'How does scaled dot-product attention work?',
+            title: 'Methodology',
+            subtitle: 'Core architecture, parameters, or experimental setup',
+            prompt:
+              'What methodology, architecture, or training configuration is described in the paper?',
           },
           {
-            title: 'BLEU Results',
-            subtitle: 'Reported WMT 2014 English-to-German BLEU score',
+            title: 'Empirical Results',
+            subtitle: 'Measured benchmarks, scores, and stated limitations',
             prompt:
-              'What BLEU score did the big Transformer model achieve on WMT 2014 English-to-German?',
+              'What benchmark results, evaluation metrics, or limitations are explicitly reported?',
           },
         ]
       : [
@@ -537,7 +547,7 @@ export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
   );
 
   const renderScopeBar = () => (
-    <div className="shrink-0 border-b border-[var(--border-subtle)] bg-[var(--surface-nav)]/75 px-3 sm:px-4 py-2 space-y-1.5">
+    <div className="shrink-0 border-b border-[var(--border-card)] bg-[var(--surface-card)] px-3 sm:px-5 py-2.5 space-y-1.5">
       <div className="flex flex-wrap items-center justify-between gap-2 caption-4 font-mono">
         <div className="flex flex-wrap items-center gap-2">
           <select
@@ -547,7 +557,7 @@ export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
               setSelectedDomain(e.target.value as ResearchDomain)
             }
             aria-label="Research domain"
-            className="py-1 px-2 bg-[var(--surface-card)] border border-[var(--border-subtle)] rounded-md text-[var(--text-primary)] shrink-0"
+            className="py-1 px-2.5 bg-[var(--surface-card-inset)] border border-[var(--border-card)] rounded-md text-[var(--text-primary)] shrink-0 cursor-pointer"
           >
             <option value="legal">Legal</option>
             <option value="academic">Academic</option>
@@ -558,9 +568,9 @@ export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
             value={activeCollectionId || ''}
             onChange={(e) => handleSelectScopeCollection(e.target.value)}
             aria-label="Research collection scope"
-            className="py-1 px-2 bg-[var(--surface-card)] border border-[var(--border-subtle)] rounded-md text-[var(--text-primary)] max-w-[165px] truncate shrink-0"
+            className="py-1 px-2.5 bg-[var(--surface-card-inset)] border border-[var(--border-card)] rounded-md text-[var(--text-primary)] max-w-[175px] truncate shrink-0 cursor-pointer"
           >
-            <option value="">All documents</option>
+            <option value="">All PDFs</option>
             {collections.map((col) => (
               <option key={col.id} value={col.id}>
                 {col.name} ({col.domain} · {col.documentIds.length})
@@ -568,14 +578,16 @@ export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
             ))}
           </select>
 
-          <input
-            id="copilot-assumed-date"
-            type="date"
-            value={assumedDate}
-            onChange={(e) => setAssumedDate(e.target.value)}
-            aria-label="Assumed temporal date for research copilot"
-            className="py-1 px-1.5 bg-[var(--surface-card)] border border-[var(--border-subtle)] rounded-md text-[var(--text-primary)] shrink-0"
-          />
+          {selectedDomain === 'legal' && (
+            <input
+              id="copilot-assumed-date"
+              type="date"
+              value={assumedDate}
+              onChange={(e) => setAssumedDate(e.target.value)}
+              aria-label="Assumed temporal date for legal research"
+              className="py-1 px-2 bg-[var(--surface-card-inset)] border border-[var(--border-card)] rounded-md text-[var(--text-primary)] shrink-0"
+            />
+          )}
 
           {uploadedDocuments.length > 0 && (
             <div className="flex flex-wrap items-center gap-1.5">
@@ -588,10 +600,10 @@ export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
                     onClick={() => handleToggleScopeDocument(doc.id)}
                     aria-pressed={checked}
                     title={`${doc.title} (${doc.id})`}
-                    className={`caption-4 font-mono py-0.5 px-2 rounded-md border transition-colors whitespace-nowrap shrink-0 max-w-[205px] truncate cursor-pointer ${
+                    className={`caption-4 font-mono py-0.5 px-2.5 rounded-md border transition-colors whitespace-nowrap shrink-0 max-w-[215px] truncate cursor-pointer ${
                       checked
-                        ? 'bg-[var(--surface-forest)] text-[var(--text-primary)] border-[var(--border-sand)]/50'
-                        : 'bg-[var(--surface-card)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:border-[var(--text-metadata)]'
+                        ? 'bg-[var(--surface-forest)] text-[var(--text-on-dark)] border-[var(--accent-gold)]'
+                        : 'bg-[var(--surface-card-inset)] text-[var(--text-secondary)] border-[var(--border-card)] hover:border-[var(--accent-gold)] hover:text-[var(--text-primary)]'
                     }`}
                   >
                     {checked ? '✓ ' : '+ '}
@@ -607,18 +619,18 @@ export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
           {uploadedDocuments.length === 0
             ? '0 indexed PDFs'
             : selectedDocumentIds.length === 0 && !activeCollectionId
-              ? 'All PDFs'
+              ? 'All indexed PDFs'
               : `${selectedDocumentIds.length} scoped`}
         </span>
       </div>
       {emptyCollectionWarning && (
         <div
           role="status"
-          className="caption-4 font-mono text-[var(--action-primary)] flex items-center gap-1.5"
+          className="caption-4 font-mono text-[var(--text-alert)] flex items-center gap-1.5"
         >
           <WarningCircle size={13} className="shrink-0" />
           <span>
-            Collection &ldquo;{activeCollection?.name}&rdquo; has 0 indexed documents — add PDFs in Document intelligence or switch to &ldquo;All documents&rdquo;.
+            Collection &ldquo;{activeCollection?.name}&rdquo; has 0 indexed documents — add PDFs in Documents or switch to &ldquo;All PDFs&rdquo;.
           </span>
         </div>
       )}
@@ -631,9 +643,9 @@ export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
         e.preventDefault();
         handleAskCopilot();
       }}
-      className="rounded-2xl border border-[var(--border-card)] bg-[var(--surface-card)] shadow-sm focus-within:border-[var(--border-sand)]/60 transition-colors"
+      className="rounded-2xl border border-[var(--border-card)] bg-[var(--surface-card)] shadow-sm focus-within:border-[var(--accent-gold)] transition-colors"
     >
-      <div className={variant === 'welcome' ? 'px-4 pt-3.5 pb-1.5' : 'px-4 pt-3 pb-1'}>
+      <div className={variant === 'welcome' ? 'px-4 pt-3.5 pb-2' : 'px-4 pt-3 pb-1.5'}>
         <label htmlFor="copilot-query-input" className="sr-only">
           Ask a research question
         </label>
@@ -652,10 +664,10 @@ export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
           }}
           placeholder={
             selectedDomain === 'academic'
-              ? 'Ask a research question across your selected papers...'
-              : 'Ask a research question across your selected documents...'
+              ? 'Ask a question grounded in your uploaded academic papers...'
+              : 'Ask a question grounded in your selected legal documents...'
           }
-          className="w-full resize-none bg-transparent body-6 text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+          className="w-full resize-none rounded-xl p-2.5 bg-[var(--surface-card-inset)] border border-[var(--border-subtle)] body-6 text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
         />
       </div>
 
@@ -666,7 +678,7 @@ export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
         <button
           type="submit"
           disabled={isQuerying}
-          className="ml-auto inline-flex items-center gap-1.5 button-xsm py-2 px-3.5 text-[var(--text-primary)] bg-[var(--action-primary)] hover:opacity-90 disabled:opacity-50 rounded-xl active:scale-[0.98] transition-[transform,opacity] duration-200 whitespace-nowrap shrink-0 cursor-pointer"
+          className="ml-auto inline-flex items-center gap-1.5 button-xsm py-2 px-4 text-[var(--text-on-dark)] bg-[var(--action-primary)] hover:bg-[var(--surface-forest-elevated)] disabled:opacity-50 rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer"
         >
           <span>{isQuerying ? 'Verifying...' : 'Ask'}</span>
           <ArrowUp size={14} weight="bold" />
@@ -677,98 +689,100 @@ export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
 
   return (
     <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-[var(--surface-page)]">
-      {/* Single Consolidated Top Header */}
-      <header className="h-14 shrink-0 flex items-center justify-between gap-3 px-4 sm:px-6 border-b border-[var(--border-forest)] bg-[var(--surface-nav)]/95">
-        <div className="flex items-center gap-3 min-w-0">
-          {onOpenMobileSidebar && (
-            <button
-              type="button"
-              onClick={onOpenMobileSidebar}
-              className="lg:hidden p-2 text-[var(--text-primary)] bg-[var(--surface-forest)] border border-[var(--border-forest)] rounded-lg cursor-pointer"
-              aria-label="Open navigation menu"
-            >
-              <List size={16} />
-            </button>
-          )}
-          <h1 className="title-3 text-[var(--text-primary)] truncate">
-            {activeMode === 'agents' ? 'Agent Workflow' : 'Copilot'}
-          </h1>
-          <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-[var(--surface-card)] border border-[var(--border-card)] caption-4 font-mono text-[var(--text-metadata)]">
-            <span>{selectedDomain === 'academic' ? 'Academic' : 'Legal'}</span>
-            {activeCollection && (
-              <>
-                <span aria-hidden="true">·</span>
-                <span className="text-[var(--text-secondary)]">
-                  {activeCollection.name}
-                </span>
-              </>
+      {!(hideHeaderModeSwitch && activeMode === 'agents') && (
+        <header className="h-14 shrink-0 flex items-center justify-between gap-3 px-4 sm:px-6 border-b border-[var(--border-card)] bg-[var(--surface-card)]/95">
+          <div className="flex items-center gap-3 min-w-0">
+            {onOpenMobileSidebar && (
+              <button
+                type="button"
+                onClick={onOpenMobileSidebar}
+                className="lg:hidden p-2 text-[var(--text-on-dark)] bg-[var(--surface-nav)] border border-[var(--border-forest)] rounded-lg cursor-pointer"
+                aria-label="Open navigation menu"
+              >
+                <List size={16} />
+              </button>
             )}
-          </span>
-        </div>
-
-        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-          {activeMode === 'copilot' && exchanges.length > 0 && (
-            <button
-              type="button"
-              onClick={() => {
-                setExchanges([]);
-                setSelectedCitation(null);
-                setIsInspectorOpen(false);
-                setQueryError(null);
-              }}
-              aria-label="New chat"
-              className="button-xsm py-1.5 px-2 sm:px-2.5 text-[var(--text-secondary)] hover:text-[var(--text-primary)] bg-[var(--surface-card)] border border-[var(--border-card)] rounded-lg inline-flex items-center gap-1 cursor-pointer"
-            >
-              <Plus size={14} weight="bold" />
-              <span className="hidden sm:inline">New chat</span>
-            </button>
-          )}
-
-          {activeMode === 'copilot' && inspectorSources.length > 0 && (
-            <button
-              type="button"
-              onClick={() => setIsInspectorOpen((prev) => !prev)}
-              aria-expanded={isInspectorOpen}
-              className={`button-xsm py-1.5 px-2 sm:px-2.5 rounded-lg border inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
-                isInspectorOpen
-                  ? 'bg-[var(--surface-forest)] text-[var(--text-primary)] border-[var(--border-sand)]/50'
-                  : 'bg-[var(--surface-card)] text-[var(--text-secondary)] border-[var(--border-card)] hover:text-[var(--text-primary)]'
-              }`}
-            >
-              <BookOpenText size={14} />
-              <span>
-                <span className="hidden sm:inline">Sources </span>({inspectorSources.length})
-              </span>
-            </button>
-          )}
-
-          <div className="flex items-center gap-1 p-1 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-xl">
-            <button
-              type="button"
-              onClick={() => setActiveMode('copilot')}
-              className={`button-xsm py-1 px-2 sm:px-2.5 rounded-lg whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-                activeMode === 'copilot'
-                  ? 'bg-[var(--surface-card-elevated)] text-[var(--text-primary)] border border-[var(--border-sand)]/30'
-                  : 'text-[var(--text-secondary)] hover:bg-[var(--surface-card-inset)]'
-              }`}
-            >
-              Copilot
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveMode('agents')}
-              className={`button-xsm py-1 px-2 sm:px-2.5 rounded-lg whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-                activeMode === 'agents'
-                  ? 'bg-[var(--surface-card-elevated)] text-[var(--text-primary)] border border-[var(--border-sand)]/30'
-                  : 'text-[var(--text-secondary)] hover:bg-[var(--surface-card-inset)]'
-              }`}
-            >
-              <span className="hidden sm:inline">Agent Workflow</span>
-              <span className="sm:hidden">Workflow</span>
-            </button>
+            <h1 className="title-3 text-[var(--text-primary)] truncate">
+              {activeMode === 'agents' ? 'Workflow Draft' : 'Copilot'}
+            </h1>
+            <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-[var(--surface-card-inset)] border border-[var(--border-card)] caption-4 font-mono text-[var(--text-metadata)]">
+              <span>{selectedDomain === 'academic' ? 'Academic' : 'Legal'}</span>
+              {activeCollection && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="text-[var(--text-secondary)]">
+                    {activeCollection.name}
+                  </span>
+                </>
+              )}
+            </span>
           </div>
-        </div>
-      </header>
+
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {activeMode === 'copilot' && exchanges.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setExchanges([]);
+                  setSelectedCitation(null);
+                  setIsInspectorOpen(false);
+                  setQueryError(null);
+                }}
+                aria-label="New chat"
+                className="button-xsm py-1.5 px-2.5 text-[var(--text-primary)] bg-[var(--surface-card-inset)] hover:border-[var(--accent-gold)] border border-[var(--border-card)] rounded-lg inline-flex items-center gap-1 cursor-pointer"
+              >
+                <Plus size={14} weight="bold" />
+                <span className="hidden sm:inline">New chat</span>
+              </button>
+            )}
+
+            {activeMode === 'copilot' && inspectorSources.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setIsInspectorOpen((prev) => !prev)}
+                aria-expanded={isInspectorOpen}
+                className={`button-xsm py-1.5 px-2.5 rounded-lg border inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                  isInspectorOpen
+                    ? 'bg-[var(--surface-forest)] text-[var(--text-on-dark)] border-[var(--accent-gold)]'
+                    : 'bg-[var(--surface-card-inset)] text-[var(--text-primary)] border-[var(--border-card)] hover:border-[var(--accent-gold)]'
+                }`}
+              >
+                <BookOpenText size={14} />
+                <span>
+                  <span className="hidden sm:inline">Sources </span>({inspectorSources.length})
+                </span>
+              </button>
+            )}
+
+            {!hideHeaderModeSwitch && (
+              <div className="flex items-center gap-1 p-1 bg-[var(--surface-card-inset)] border border-[var(--border-card)] rounded-xl">
+                <button
+                  type="button"
+                  onClick={() => setActiveMode('copilot')}
+                  className={`button-xsm py-1 px-2.5 rounded-lg whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                    activeMode === 'copilot'
+                      ? 'bg-[var(--action-primary)] text-[var(--text-on-dark)]'
+                      : 'text-[var(--text-secondary)] hover:bg-[var(--surface-card)]'
+                  }`}
+                >
+                  Copilot
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveMode('agents')}
+                  className={`button-xsm py-1 px-2.5 rounded-lg whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                    activeMode === 'agents'
+                      ? 'bg-[var(--action-primary)] text-[var(--text-on-dark)]'
+                      : 'text-[var(--text-secondary)] hover:bg-[var(--surface-card)]'
+                  }`}
+                >
+                  Workflow
+                </button>
+              </div>
+            )}
+          </div>
+        </header>
+      )}
 
       {/* Primary Fixed-Viewport Research Workspace */}
       {activeMode === 'copilot' && (
@@ -778,17 +792,17 @@ export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
             {renderScopeBar()}
 
             {exchanges.length === 0 && !isQuerying ? (
-              <div className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 py-8 flex flex-col justify-center">
-                <div className="mx-auto w-full max-w-[740px] space-y-6">
+              <div className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 py-6 flex flex-col justify-center">
+                <div className="mx-auto w-full max-w-[740px] space-y-5">
                   <div className="text-center space-y-3">
-                    <div className="inline-flex items-center gap-2 rounded-lg border border-[var(--border-card)] bg-[var(--surface-card)] px-3 py-1.5">
+                    <div className="inline-flex items-center gap-2.5 rounded-lg border border-[var(--border-card)] bg-[var(--surface-card)] px-3.5 py-1.5">
                       <BrandMark size={18} />
                       <span className="caption-3 font-medium text-[var(--text-primary)]">
                         STASIS.ai
                       </span>
                       <span
                         aria-hidden="true"
-                        className="text-[var(--border-subtle)]"
+                        className="text-[var(--text-muted)] font-mono"
                       >
                         |
                       </span>
@@ -812,7 +826,7 @@ export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
                   {queryError && (
                     <div
                       role="alert"
-                      className="p-3.5 bg-[var(--surface-card)] border border-[var(--action-primary)] rounded-xl flex items-center gap-2 caption-2 text-[var(--action-primary)]"
+                      className="p-3.5 bg-[var(--surface-card)] border border-[var(--border-sand)] rounded-xl flex items-center gap-2 caption-2 text-[var(--text-alert)]"
                     >
                       <WarningCircle size={16} className="shrink-0" />
                       <span>{queryError}</span>
@@ -821,9 +835,9 @@ export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
 
                   {/* Non-Truncating Suggested Inquiries Row */}
                   <div className="space-y-2">
-                    <div className="flex items-center justify-between px-0.5 caption-4 font-mono text-[var(--text-metadata)]">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 px-0.5 caption-4 font-mono text-[var(--text-metadata)]">
                       <span>Suggested inquiries</span>
-                      <span>
+                      <span className="text-[var(--text-muted)]">
                         {selectedDomain === 'academic'
                           ? 'Sections · Methodology · Results'
                           : 'Obligations · Effective Dates · Exemptions'}
@@ -843,11 +857,11 @@ export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
                             type="button"
                             onClick={() => handleAskCopilot(item.prompt)}
                             disabled={isQuerying}
-                            className="group flex flex-col justify-between rounded-xl border border-[var(--border-card)] bg-[var(--surface-card)] p-3.5 text-left hover:border-[var(--border-sand)]/50 hover:bg-[var(--surface-card-elevated)]/60 transition-colors cursor-pointer"
+                            className="group flex flex-col justify-between rounded-xl border border-[var(--border-card)] bg-[var(--surface-card)] p-3.5 text-left hover:border-[var(--accent-gold)] hover:bg-[var(--surface-card-elevated)] transition-colors cursor-pointer"
                           >
                             <div className="flex items-center justify-between gap-2 mb-1.5">
                               <div className="flex items-center gap-2 min-w-0">
-                                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-[var(--surface-card-inset)] text-[var(--border-sand)]">
+                                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-[var(--surface-card-inset)] border border-[var(--border-subtle)] text-[var(--text-metadata)]">
                                   <Icon size={14} />
                                 </span>
                                 <span className="title-4 text-[var(--text-primary)] whitespace-nowrap">
@@ -878,7 +892,7 @@ export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
                       <div key={ex.id} className="py-6 first:pt-0 space-y-5">
                         {/* User Prompt Bubble */}
                         <div className="flex flex-col items-end">
-                          <div className="max-w-2xl rounded-2xl rounded-tr-sm border border-[var(--border-card)] bg-[var(--surface-card)] px-4 py-2.5 body-6 text-[var(--text-primary)]">
+                          <div className="max-w-2xl rounded-2xl rounded-tr-sm border border-[var(--border-forest)] bg-[var(--surface-forest)] px-4 py-2.5 body-6 text-[var(--text-on-dark)]">
                             {ex.question}
                           </div>
                         </div>
@@ -912,13 +926,13 @@ export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
                                 )}
                               </div>
                               {ex.abstentionTriggered && (
-                                <span className="text-[var(--action-primary)]">
+                                <span className="px-2 py-0.5 rounded bg-[var(--surface-card)] border border-[var(--border-sand)] text-[var(--text-alert)]">
                                   Insufficient evidence (Abstained)
                                 </span>
                               )}
                             </div>
 
-                            {/* Clean Editorial Typography (no nested bordered boxes) */}
+                            {/* Clean Editorial Typography */}
                             <div className="space-y-3">
                               <div className="space-y-1">
                                 <div className="caption-4 font-mono text-[var(--text-metadata)] tracking-wide">
@@ -931,7 +945,7 @@ export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
                                 </p>
                               </div>
 
-                              <div className="border-l-2 border-[var(--border-sand)]/40 pl-3.5 space-y-1">
+                              <div className="border-l-2 border-[var(--accent-gold)] pl-3.5 space-y-1">
                                 <div className="caption-4 font-mono text-[var(--text-secondary)] tracking-wide">
                                   {ex.domain === 'academic'
                                     ? 'ANALYTICAL SYNTHESIS'
@@ -973,8 +987,8 @@ export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
                                       }}
                                       className={`button-xsm py-1.5 px-2.5 font-mono rounded-lg border inline-flex items-center gap-1.5 text-left transition-colors cursor-pointer ${
                                         isSelectedCit
-                                          ? 'bg-[var(--action-primary)] text-[var(--text-primary)] border-[var(--action-primary)]'
-                                          : 'bg-[var(--surface-card)] text-[var(--text-secondary)] border-[var(--border-card)] hover:border-[var(--border-sand)]/50 hover:text-[var(--text-primary)]'
+                                          ? 'bg-[var(--action-primary)] text-[var(--text-on-dark)] border-[var(--accent-gold)]'
+                                          : 'bg-[var(--surface-card)] text-[var(--text-primary)] border-[var(--border-card)] hover:border-[var(--accent-gold)]'
                                       }`}
                                     >
                                       <BookOpenText size={13} />
@@ -1018,7 +1032,7 @@ export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
                     {queryError && (
                       <div
                         role="alert"
-                        className="my-3 p-3.5 bg-[var(--surface-card)] border border-[var(--action-primary)] rounded-xl flex items-center gap-2 caption-2 text-[var(--action-primary)]"
+                        className="my-3 p-3.5 bg-[var(--surface-card)] border border-[var(--border-sand)] rounded-xl flex items-center gap-2 caption-2 text-[var(--text-alert)]"
                       >
                         <WarningCircle size={16} className="shrink-0" />
                         <span>{queryError}</span>
@@ -1030,7 +1044,7 @@ export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
                 </div>
 
                 {/* Anchored Bottom Composer */}
-                <div className="shrink-0 border-t border-[var(--border-subtle)] bg-[var(--surface-nav)]/90 px-4 sm:px-6 py-3">
+                <div className="shrink-0 border-t border-[var(--border-card)] bg-[var(--surface-page)] px-4 sm:px-6 py-3">
                   <div className="mx-auto max-w-3xl">
                     {renderComposer('conversation')}
                   </div>
@@ -1039,21 +1053,21 @@ export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
             )}
           </div>
 
-          {/* Full-Height Docked Citation Inspector (pinned switcher + scrollable source passage) */}
+          {/* Full-Height Docked Citation Inspector (Sand Beige panel + Warm Ivory reading well) */}
           {isInspectorOpen && inspectorSources.length > 0 && (
             <>
               <div
                 onClick={() => setIsInspectorOpen(false)}
                 aria-hidden="true"
-                className="fixed inset-0 z-40 bg-black/60 lg:hidden"
+                className="fixed inset-0 z-40 bg-black/50 lg:hidden"
               />
               <aside
                 aria-label="Citation inspector"
-                className="fixed inset-y-0 right-0 z-50 w-full max-w-md lg:static lg:z-10 lg:w-[410px] xl:w-[440px] h-full flex flex-col border-l border-[var(--border-forest)] bg-[var(--surface-nav)] shrink-0 overflow-hidden"
+                className="fixed inset-y-0 right-0 z-50 w-full max-w-md lg:static lg:z-10 lg:w-[410px] xl:w-[440px] h-full flex flex-col border-l border-[var(--border-card)] bg-[var(--surface-card)] shrink-0 overflow-hidden"
               >
-              <div className="shrink-0 px-5 py-3 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2">
+              <div className="shrink-0 px-5 py-3 border-b border-[var(--border-card)] flex items-center justify-between gap-2">
                 <div>
-                  <div className="caption-4 font-mono text-[var(--action-primary)]">
+                  <div className="caption-4 font-mono text-[var(--text-metadata)]">
                     CITATION INSPECTOR
                   </div>
                   <h2 className="title-3 text-[var(--text-primary)]">
@@ -1064,14 +1078,14 @@ export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
                   type="button"
                   onClick={() => setIsInspectorOpen(false)}
                   aria-label="Close citation inspector"
-                  className="p-1.5 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-card)] cursor-pointer"
+                  className="p-1.5 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-card-inset)] cursor-pointer"
                 >
                   <X size={16} />
                 </button>
               </div>
 
               {/* Pinned Source Switcher List */}
-              <div className="shrink-0 max-h-36 overflow-y-auto px-5 py-3 border-b border-[var(--border-subtle)] space-y-1.5 bg-[var(--surface-nav)]">
+              <div className="shrink-0 max-h-36 overflow-y-auto px-5 py-3 border-b border-[var(--border-card)] space-y-1.5 bg-[var(--surface-card)]">
                 {inspectorSources.map((src, idx) => {
                   const isActiveSrc =
                     selectedCitation?.documentId === src.documentId &&
@@ -1089,12 +1103,12 @@ export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
                       onClick={() => setSelectedCitation(src)}
                       className={`w-full flex items-center justify-between gap-2 rounded-xl border px-3 py-1.5 text-left caption-4 transition-colors cursor-pointer ${
                         isActiveSrc
-                          ? 'border-[var(--border-sand)]/60 bg-[var(--surface-card-elevated)] text-[var(--text-primary)]'
-                          : 'border-[var(--border-subtle)] bg-[var(--surface-card)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                          ? 'border-[var(--accent-gold)] bg-[var(--surface-card-inset)] text-[var(--text-primary)]'
+                          : 'border-[var(--border-card)] bg-[var(--surface-card-elevated)]/60 text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                       }`}
                     >
                       <span className="truncate font-mono">
-                        <strong className="text-[var(--action-primary)]">
+                        <strong className="text-[var(--text-metadata)]">
                           [{idx + 1}]
                         </strong>{' '}
                         {src.documentTitle} · {locLabel}
@@ -1117,7 +1131,9 @@ export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
                   );
                   const displayVersion = verInfo.verified
                     ? verInfo.version
-                    : matchedDoc?.version || verInfo.version;
+                    : matchedDoc?.type === 'Uploaded PDF'
+                      ? 'Indexed PDF'
+                      : matchedDoc?.version || 'Indexed source';
 
                   const cacheEntry = chunkCache[selectedCitation.documentId];
                   const availableChunks: CachedChunk[] =
@@ -1157,7 +1173,7 @@ export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
                   return (
                     <div className="flex-1 min-h-0 flex flex-col px-5 py-3.5 gap-3 overflow-hidden">
                       {/* Pinned Provenance Summary & Copy Excerpt */}
-                      <div className="shrink-0 p-3.5 rounded-2xl bg-[var(--surface-card)] border border-[var(--border-card)] space-y-1.5">
+                      <div className="shrink-0 p-3.5 rounded-2xl bg-[var(--surface-card-inset)] border border-[var(--border-card)] space-y-1.5">
                         <div className="flex items-center justify-between gap-2 caption-4 font-mono text-[var(--text-secondary)]">
                           <span>
                             {selectedCitation.documentId.slice(0, 8)} ·{' '}
@@ -1173,7 +1189,7 @@ export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
                                 matchedChunk?.content
                               )
                             }
-                            className="inline-flex items-center gap-1 text-[var(--border-sand)] hover:text-[var(--text-primary)] cursor-pointer"
+                            className="inline-flex items-center gap-1 text-[var(--text-metadata)] hover:text-[var(--text-primary)] cursor-pointer"
                           >
                             {copiedCitationKey === currentCopyKey ? (
                               <>
@@ -1191,7 +1207,7 @@ export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
                         <div className="title-4 text-[var(--text-primary)]">
                           {selectedCitation.documentTitle}
                         </div>
-                        <div className="caption-4 font-mono text-[var(--action-primary)]">
+                        <div className="caption-4 font-mono text-[var(--text-metadata)]">
                           {fullLocLabel}
                         </div>
                         <div className="caption-4 text-[var(--text-secondary)]">
@@ -1222,20 +1238,20 @@ export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
                         {isLoadingChunks && (
                           <div
                             role="status"
-                            className="p-3.5 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-xl caption-3 font-mono text-[var(--text-muted)]"
+                            className="p-3.5 bg-[var(--surface-card-inset)] border border-[var(--border-card)] rounded-xl caption-3 font-mono text-[var(--text-muted)]"
                           >
                             Loading passage for page {selectedCitation.page}...
                           </div>
                         )}
 
                         {!isLoadingChunks && matchedChunk && (
-                          <div className="flex-1 min-h-0 overflow-y-auto p-4 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-2xl font-mono caption-3 leading-relaxed text-[var(--text-secondary)] whitespace-pre-wrap">
+                          <div className="flex-1 min-h-0 overflow-y-auto p-4 bg-[var(--surface-card-inset)] border border-[var(--border-card)] rounded-2xl font-mono caption-3 leading-relaxed text-[var(--text-primary)] whitespace-pre-wrap">
                             {matchRange ? (
                               <>
                                 {matchedChunk.content.slice(0, matchRange.start)}
                                 <mark
                                   ref={highlightedMarkRef}
-                                  className="bg-[var(--border-sand)]/30 text-[var(--text-primary)] px-1 rounded-sm"
+                                  className="bg-[var(--accent-gold)]/35 text-[var(--text-primary)] px-1 rounded-sm border-b-2 border-[var(--accent-gold)]"
                                 >
                                   {matchedChunk.content.slice(
                                     matchRange.start,
@@ -1256,7 +1272,7 @@ export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
                         )}
 
                         {!isLoadingChunks && !matchedChunk && (
-                          <div className="p-4 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-2xl space-y-2.5 overflow-y-auto">
+                          <div className="p-4 bg-[var(--surface-card-inset)] border border-[var(--border-card)] rounded-2xl space-y-2.5 overflow-y-auto">
                             <p className="font-mono caption-3 text-[var(--text-primary)]">
                               &ldquo;{selectedCitation.verbatimQuote}&rdquo;
                             </p>
@@ -1272,7 +1288,7 @@ export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
                                     selectedCitation.documentId
                                   )
                                 }
-                                className="button-xsm py-1.5 px-2.5 bg-[var(--surface-card-inset)] border border-[var(--border-card)] rounded-lg text-[var(--text-primary)] hover:border-[var(--border-sand)]/50 cursor-pointer"
+                                className="button-xsm py-1.5 px-2.5 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-lg text-[var(--text-primary)] hover:border-[var(--accent-gold)] cursor-pointer"
                               >
                                 Retry loading passage
                               </button>
@@ -1302,54 +1318,56 @@ export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
         </div>
       )}
 
-      {/* Staged Analysis Mode (scrollable inside fixed viewport) */}
+      {/* Workflow Draft Mode (includes scope bar so domain & PDFs are selectable) */}
       {activeMode === 'agents' && (
-        <div className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 py-6">
-          <div className="mx-auto max-w-[1320px] space-y-6">
-            <form
-              onSubmit={handleRunAgentPipeline}
-              className="p-5 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-xl space-y-4"
-            >
-              <div className="flex flex-col md:flex-row md:items-center justify-between gap-2">
-                <h2 className="title-2 text-[var(--text-primary)]">
-                  Agent Workflow
-                </h2>
-                <span className="caption-4 font-mono text-[var(--text-metadata)]">
-                  {agentTrace.executionMode === 'illustrative_sample'
-                    ? 'Sample preview until run'
-                    : 'Generated draft; verify citations'}
-                </span>
-              </div>
-
-              <div className="flex flex-col sm:flex-row gap-3">
-                <label htmlFor="agent-objective-input" className="sr-only">
-                  Research objective
-                </label>
-                <input
-                  id="agent-objective-input"
-                  type="text"
-                  value={agentObjective}
-                  onChange={(e) => setAgentObjective(e.target.value)}
-                  className="flex-1 py-2 px-3 body-6 bg-[var(--surface-card-inset)] border border-[var(--border-subtle)] rounded-lg text-[var(--text-primary)]"
-                />
-                <button
-                  type="submit"
-                  disabled={isRunningAgents}
-                  className="button-xsm py-2 px-3.5 text-[var(--text-primary)] bg-[var(--action-primary)] hover:opacity-90 disabled:opacity-50 rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  {isRunningAgents ? 'Running...' : 'Run workflow'}
-                </button>
-              </div>
-            {agentError && (
-              <div
-                role="alert"
-                className="p-3 bg-[var(--surface-card-inset)] border border-[var(--action-primary)] rounded-lg flex items-center gap-2 caption-2 text-[var(--action-primary)]"
+        <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+          {renderScopeBar()}
+          <div className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 py-6">
+            <div className="mx-auto max-w-[1320px] space-y-6">
+              <form
+                onSubmit={handleRunAgentPipeline}
+                className="p-5 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-xl space-y-4"
               >
-                <WarningCircle size={16} className="shrink-0" />
-                <span>{agentError}</span>
-              </div>
-            )}
-          </form>
+                <div className="flex flex-col md:flex-row md:items-center justify-between gap-2">
+                  <h2 className="title-2 text-[var(--text-primary)]">
+                    Workflow Draft (Single Model Call)
+                  </h2>
+                  <span className="caption-4 font-mono text-[var(--text-metadata)]">
+                    {agentTrace.executionMode === 'illustrative_sample'
+                      ? 'Sample preview until run'
+                      : 'Generated draft; verify citations'}
+                  </span>
+                </div>
+
+                <div className="flex flex-col sm:flex-row gap-3">
+                  <label htmlFor="agent-objective-input" className="sr-only">
+                    Research objective
+                  </label>
+                  <input
+                    id="agent-objective-input"
+                    type="text"
+                    value={agentObjective}
+                    onChange={(e) => setAgentObjective(e.target.value)}
+                    className="flex-1 py-2 px-3 body-6 bg-[var(--surface-card-inset)] border border-[var(--border-card)] rounded-lg text-[var(--text-primary)]"
+                  />
+                  <button
+                    type="submit"
+                    disabled={isRunningAgents}
+                    className="button-xsm py-2 px-3.5 text-[var(--text-on-dark)] bg-[var(--action-primary)] hover:bg-[var(--surface-forest-elevated)] disabled:opacity-50 rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    {isRunningAgents ? 'Running...' : 'Run workflow'}
+                  </button>
+                </div>
+              {agentError && (
+                <div
+                  role="alert"
+                  className="p-3 bg-[var(--surface-card-inset)] border border-[var(--border-sand)] rounded-lg flex items-center gap-2 caption-2 text-[var(--text-alert)]"
+                >
+                  <WarningCircle size={16} className="shrink-0" />
+                  <span>{agentError}</span>
+                </div>
+              )}
+            </form>
 
               {/* Staged model summary */}
               <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
@@ -1428,13 +1446,13 @@ export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
                       <strong className="text-[var(--text-primary)]">Applicability:</strong>{' '}
                       {agentTrace.comparisonAgent.applicabilityCheck}
                     </div>
-                    <div className="pt-1 font-mono caption-3 text-[var(--action-primary)]">
+                    <div className="pt-1 font-mono caption-3 text-[var(--text-metadata)]">
                       Verdict: {agentTrace.comparisonAgent.proposedFindingLabel}
                     </div>
                   </div>
                 </div>
 
-                <div className="p-5 bg-[var(--surface-card-elevated)] border border-[var(--border-sand)]/30 rounded-xl space-y-3">
+                <div className="p-5 bg-[var(--surface-card-elevated)] border border-[var(--border-sand)] rounded-xl space-y-3">
                   <div className="caption-3 font-mono text-[var(--text-secondary)]">
                     04. VERIFICATION STATUS
                   </div>
@@ -1492,7 +1510,7 @@ export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
                         onClick={() =>
                           setHumanGateDecision('Marked reviewed')
                         }
-                        className="flex-1 button-xsm py-2 px-3 text-[var(--text-primary)] bg-[var(--surface-card-elevated)] hover:opacity-90 border border-[var(--border-sand)]/30 rounded-lg whitespace-nowrap cursor-pointer"
+                        className="flex-1 button-xsm py-2 px-3 text-[var(--text-on-dark)] bg-[var(--action-primary)] hover:bg-[var(--surface-forest-elevated)] rounded-lg whitespace-nowrap cursor-pointer"
                       >
                         Mark reviewed
                       </button>
@@ -1501,7 +1519,7 @@ export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
                         onClick={() =>
                           setHumanGateDecision('Rejected draft')
                         }
-                        className="button-xsm py-2 px-3 text-[var(--text-secondary)] bg-[var(--surface-card-inset)] border border-[var(--border-subtle)] rounded-lg whitespace-nowrap cursor-pointer"
+                        className="button-xsm py-2 px-3 text-[var(--text-secondary)] bg-[var(--surface-card-inset)] border border-[var(--border-card)] rounded-lg whitespace-nowrap cursor-pointer"
                       >
                         Reject draft
                       </button>
@@ -1509,6 +1527,7 @@ export const CopilotAndAgentsView: React.FC<CopilotAndAgentsViewProps> = ({
                   </div>
                 </div>
               </div>
+            </div>
           </div>
         </div>
       )}

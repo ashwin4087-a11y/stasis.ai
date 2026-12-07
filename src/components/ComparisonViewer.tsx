@@ -19,7 +19,9 @@ import { stasisApi, toIsoDateOrNull } from '../lib/api';
 
 interface ComparisonViewerProps {
   documents?: LegalDocument[];
+  sampleDocuments?: LegalDocument[];
   findings: LegalFinding[];
+  sampleFindings?: LegalFinding[];
   selectedFindingId?: string;
   onSelectFindingId?: (id: string) => void;
   onAddFinding?: (finding: LegalFinding) => void;
@@ -81,7 +83,9 @@ function buildDraftFromDocument(
 
 export const ComparisonViewer: React.FC<ComparisonViewerProps> = ({
   documents = [],
+  sampleDocuments = [],
   findings,
+  sampleFindings = [],
   selectedFindingId: controlledFindingId,
   onSelectFindingId,
   onAddFinding,
@@ -90,11 +94,17 @@ export const ComparisonViewer: React.FC<ComparisonViewerProps> = ({
   mode = 'comparison',
   onOpenInComparison,
 }) => {
+  const [showSamples, setShowSamples] = useState<boolean>(false);
+  const selectableDocuments = showSamples
+    ? [...documents, ...sampleDocuments]
+    : documents;
+  const visibleFindings = showSamples ? [...findings, ...sampleFindings] : findings;
+
   const [selectedFilter, setSelectedFilter] = useState<string>('ALL');
   const [internalFindingId, setInternalFindingId] = useState<string>(
-    findings[0]?.id || 'FND-001'
+    visibleFindings[0]?.id || ''
   );
-  const selectedFindingId = controlledFindingId ?? internalFindingId;
+  const selectedFindingId = controlledFindingId || internalFindingId;
   const setSelectedFindingId = (id: string) => {
     if (onSelectFindingId) {
       onSelectFindingId(id);
@@ -128,29 +138,29 @@ export const ComparisonViewer: React.FC<ComparisonViewerProps> = ({
   }, [mode]);
 
   useEffect(() => {
-    if (documents.length === 0) return;
+    if (selectableDocuments.length === 0) return;
     setProvA((prev) =>
-      prev.text.trim() ? prev : buildDraftFromDocument(documents[0], 0)
+      prev.text.trim() ? prev : buildDraftFromDocument(selectableDocuments[0], 0)
     );
     setProvB((prev) =>
       prev.text.trim()
         ? prev
         : buildDraftFromDocument(
-            documents[1] || documents[0],
-            documents[1] ? 0 : 1
+            selectableDocuments[1] || selectableDocuments[0],
+            selectableDocuments[1] ? 0 : 1
           )
     );
-  }, [documents]);
+  }, [selectableDocuments.length]);
 
-  const filteredFindings = findings.filter((f) => {
+  const filteredFindings = visibleFindings.filter((f) => {
     if (selectedFilter === 'ALL') return true;
     return f.outputLabel === selectedFilter;
   });
 
   const activeFinding =
-    findings.find((f) => f.id === selectedFindingId) ||
+    visibleFindings.find((f) => f.id === selectedFindingId) ||
     filteredFindings[0] ||
-    findings[0];
+    visibleFindings[0];
 
   useEffect(() => {
     setNoteInput(activeFinding?.reviewerNotes || '');
@@ -160,7 +170,7 @@ export const ComparisonViewer: React.FC<ComparisonViewerProps> = ({
     slot: 'A' | 'B',
     docId: string
   ) => {
-    const doc = documents.find((item) => item.id === docId);
+    const doc = selectableDocuments.find((item) => item.id === docId);
     if (!doc) return;
     const setter = slot === 'A' ? setProvA : setProvB;
     setter(buildDraftFromDocument(doc, 0));
@@ -203,7 +213,7 @@ export const ComparisonViewer: React.FC<ComparisonViewerProps> = ({
     docId: string,
     provisionId: string
   ) => {
-    const doc = documents.find((item) => item.id === docId);
+    const doc = selectableDocuments.find((item) => item.id === docId);
     const provIndex =
       doc?.provisions.findIndex((p) => p.id === provisionId) ?? 0;
     if (!doc) return;
@@ -315,7 +325,7 @@ export const ComparisonViewer: React.FC<ComparisonViewerProps> = ({
   const getStatusColor = (label: LegalFinding['outputLabel']) => {
     switch (label) {
       case 'Potential contradiction detected':
-        return 'text-[var(--action-primary)]';
+        return 'text-[var(--text-alert)]';
       case 'Possible contradiction; legal context required':
         return 'text-[var(--text-secondary)]';
       case 'No contradiction established':
@@ -331,7 +341,7 @@ export const ComparisonViewer: React.FC<ComparisonViewerProps> = ({
         return (
           <ShieldWarning
             size={16}
-            className="text-[var(--action-primary)] shrink-0"
+            className="text-[var(--text-alert)] shrink-0"
           />
         );
       case 'Possible contradiction; legal context required':
@@ -360,11 +370,11 @@ export const ComparisonViewer: React.FC<ComparisonViewerProps> = ({
     draft: ProvisionDraft,
     setDraft: React.Dispatch<React.SetStateAction<ProvisionDraft>>
   ) => {
-    const selectedDoc = documents.find((d) => d.id === draft.documentId);
+    const selectedDoc = selectableDocuments.find((d) => d.id === draft.documentId);
     return (
       <div className="p-4 bg-[var(--surface-card-inset)] border border-[var(--border-subtle)] rounded-2xl space-y-3">
         <div className="flex items-center justify-between gap-2">
-          <span className="caption-3 font-mono text-[var(--action-primary)]">
+          <span className="caption-3 font-mono text-[var(--text-metadata)]">
             PROVISION {slot}
           </span>
           {loadingChunksFor === slot && (
@@ -374,18 +384,20 @@ export const ComparisonViewer: React.FC<ComparisonViewerProps> = ({
           )}
         </div>
 
-        {documents.length > 0 && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+        {selectableDocuments.length > 0 && (
+          <div className="space-y-2">
             <select
               value={selectedDoc?.id || ''}
               onChange={(e) => void handleSelectSourceDocument(slot, e.target.value)}
               aria-label={`Select document for Provision ${slot}`}
-              className="py-1.5 px-2.5 caption-3 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-lg text-[var(--text-primary)]"
+              className="w-full py-1.5 px-2.5 caption-3 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-lg text-[var(--text-primary)]"
             >
               <option value="">Custom text</option>
-              {documents.map((doc) => (
+              {selectableDocuments.map((doc) => (
                 <option key={doc.id} value={doc.id}>
-                  {doc.title} ({doc.type})
+                  {doc.type === 'Uploaded PDF'
+                    ? doc.title
+                    : `${doc.title} (Sample)`}
                 </option>
               ))}
             </select>
@@ -400,7 +412,7 @@ export const ComparisonViewer: React.FC<ComparisonViewerProps> = ({
                   handleSelectSourcePassage(slot, selectedDoc.id, e.target.value)
                 }
                 aria-label={`Select passage for Provision ${slot}`}
-                className="py-1.5 px-2.5 caption-3 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-lg text-[var(--text-primary)]"
+                className="w-full py-1.5 px-2.5 caption-3 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-lg text-[var(--text-primary)]"
               >
                 {selectedDoc.provisions.map((prov) => (
                   <option key={prov.id} value={prov.id}>
@@ -445,14 +457,14 @@ export const ComparisonViewer: React.FC<ComparisonViewerProps> = ({
         </div>
 
         <textarea
-          rows={3}
+          rows={4}
           value={draft.text}
           onChange={(e) =>
             setDraft((prev) => ({ ...prev, text: e.target.value }))
           }
           placeholder={`Enter or select Provision ${slot} text...`}
           aria-label={`Provision ${slot} passage text`}
-          className="w-full p-2.5 caption-2 font-mono bg-[var(--surface-card)] border border-[var(--border-card)] rounded-lg text-[var(--text-primary)]"
+          className="w-full p-3 caption-2 font-mono leading-relaxed bg-[var(--surface-card)] border border-[var(--border-card)] rounded-lg text-[var(--text-primary)]"
         />
       </div>
     );
@@ -471,35 +483,50 @@ export const ComparisonViewer: React.FC<ComparisonViewerProps> = ({
               Compare two provisions by semantic link, legal authority, and effective date.
             </p>
           </div>
-          <div className="flex items-center gap-1 p-1 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-lg shrink-0 self-start sm:self-auto">
+          <div className="flex flex-wrap items-center gap-2 shrink-0 self-start sm:self-auto">
             <button
               type="button"
-              onClick={() => setActiveViewMode('comparison')}
-              className={`button-xsm py-1 px-2.5 rounded-md cursor-pointer ${
-                activeViewMode === 'comparison'
-                  ? 'bg-[var(--surface-card-elevated)] text-[var(--text-primary)]'
-                  : 'text-[var(--text-secondary)]'
+              onClick={() => setShowSamples((prev) => !prev)}
+              className={`button-xsm py-1.5 px-2.5 rounded-lg border cursor-pointer ${
+                showSamples
+                  ? 'bg-[var(--surface-card-elevated)] border-[var(--border-sand)] text-[var(--text-primary)]'
+                  : 'bg-[var(--surface-card)] border-[var(--border-card)] text-[var(--text-secondary)]'
               }`}
             >
-              Compare
+              {showSamples
+                ? 'Hide sample comparisons'
+                : `Sample pairs (${sampleFindings.length})`}
             </button>
-            <button
-              type="button"
-              onClick={() => setActiveViewMode('findings')}
-              className={`button-xsm py-1 px-2.5 rounded-md cursor-pointer ${
-                activeViewMode === 'findings'
-                  ? 'bg-[var(--surface-card-elevated)] text-[var(--text-primary)]'
-                  : 'text-[var(--text-secondary)]'
-              }`}
-            >
-              Findings ({findings.length})
-            </button>
+            <div className="flex items-center gap-1 p-1 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-lg">
+              <button
+                type="button"
+                onClick={() => setActiveViewMode('comparison')}
+                className={`button-xsm py-1 px-2.5 rounded-md cursor-pointer ${
+                  activeViewMode === 'comparison'
+                    ? 'bg-[var(--action-primary)] text-[var(--text-on-dark)]'
+                    : 'text-[var(--text-secondary)]'
+                }`}
+              >
+                Compare
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveViewMode('findings')}
+                className={`button-xsm py-1 px-2.5 rounded-md cursor-pointer ${
+                  activeViewMode === 'findings'
+                    ? 'bg-[var(--action-primary)] text-[var(--text-on-dark)]'
+                    : 'text-[var(--text-secondary)]'
+                }`}
+              >
+                Findings ({visibleFindings.length})
+              </button>
+            </div>
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-1 p-1 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-lg w-fit">
           {[
-            { id: 'ALL', label: `All (${findings.length})` },
+            { id: 'ALL', label: `All (${visibleFindings.length})` },
             {
               id: 'Potential contradiction detected',
               label: 'Contradiction',
@@ -519,14 +546,14 @@ export const ComparisonViewer: React.FC<ComparisonViewerProps> = ({
               type="button"
               onClick={() => {
                 setSelectedFilter(tab.id);
-                const firstMatch = findings.find(
+                const firstMatch = visibleFindings.find(
                   (f) => tab.id === 'ALL' || f.outputLabel === tab.id
                 );
                 if (firstMatch) setSelectedFindingId(firstMatch.id);
               }}
               className={`button-xsm py-1.5 px-2.5 rounded-md whitespace-nowrap shrink-0 cursor-pointer ${
                 selectedFilter === tab.id
-                  ? 'bg-[var(--surface-card-elevated)] text-[var(--text-primary)] border border-[var(--border-sand)]/35'
+                  ? 'bg-[var(--surface-card-elevated)] text-[var(--text-primary)] border border-[var(--border-sand)]'
                   : 'text-[var(--text-secondary)] hover:bg-[var(--surface-card-inset)]'
               }`}
             >
@@ -563,7 +590,7 @@ export const ComparisonViewer: React.FC<ComparisonViewerProps> = ({
               <button
                 type="submit"
                 disabled={isComparing}
-                className="button-xsm py-2 px-3.5 text-[var(--text-primary)] bg-[var(--action-primary)] hover:opacity-90 disabled:opacity-50 rounded-lg cursor-pointer whitespace-nowrap"
+                className="button-xsm py-2 px-3.5 text-[var(--text-on-dark)] bg-[var(--action-primary)] hover:bg-[var(--surface-forest-elevated)] disabled:opacity-50 rounded-lg cursor-pointer whitespace-nowrap"
               >
                 {isComparing ? 'Comparing...' : 'Compare'}
               </button>
@@ -578,7 +605,7 @@ export const ComparisonViewer: React.FC<ComparisonViewerProps> = ({
           {compareError && (
             <div
               role="alert"
-              className="p-3 rounded-xl bg-[var(--surface-card-inset)] border border-[var(--border-card)] flex items-center gap-2 caption-2 text-[var(--action-primary)]"
+              className="p-3 rounded-xl bg-[var(--surface-card-inset)] border border-[var(--border-sand)] flex items-center gap-2 caption-2 text-[var(--text-alert)]"
             >
               <WarningCircle size={16} className="shrink-0" />
               <span>{compareError}</span>
@@ -591,10 +618,28 @@ export const ComparisonViewer: React.FC<ComparisonViewerProps> = ({
 
       {!isComparing && filteredFindings.length === 0 ? (
         <WorkspaceEmptyState
-          title="No findings match the selected verdict label"
-          description="Run a live comparison above or reset the verdict filter to view available findings."
-          actionLabel="Reset verdict filter"
-          onAction={() => setSelectedFilter('ALL')}
+          title={
+            visibleFindings.length === 0
+              ? 'No live comparisons run yet'
+              : 'No findings match the selected verdict label'
+          }
+          description={
+            visibleFindings.length === 0
+              ? 'Select passages above and click Compare to run a semantic and legal comparison, or preview illustrative sample comparisons.'
+              : 'Run a live comparison above or reset the verdict filter.'
+          }
+          actionLabel={
+            visibleFindings.length === 0
+              ? 'Preview sample comparisons'
+              : 'Reset verdict filter'
+          }
+          onAction={() => {
+            if (visibleFindings.length === 0) {
+              setShowSamples(true);
+            } else {
+              setSelectedFilter('ALL');
+            }
+          }}
         />
       ) : !isComparing && activeViewMode === 'findings' ? (
         <div className="space-y-4">
@@ -639,7 +684,7 @@ export const ComparisonViewer: React.FC<ComparisonViewerProps> = ({
                         setActiveViewMode('comparison');
                         onOpenInComparison?.(item.id);
                       }}
-                      className="button-xsm py-1.5 px-3 text-[var(--text-primary)] bg-[var(--action-primary)] hover:opacity-90 rounded-lg flex items-center gap-1.5 cursor-pointer"
+                      className="button-xsm py-1.5 px-3 text-[var(--text-on-dark)] bg-[var(--action-primary)] hover:bg-[var(--surface-forest-elevated)] rounded-lg flex items-center gap-1.5 cursor-pointer"
                     >
                       <span>Inspect side by side</span>
                       <ArrowRight size={14} weight="bold" />
@@ -659,8 +704,8 @@ export const ComparisonViewer: React.FC<ComparisonViewerProps> = ({
                     </p>
                   </div>
 
-                  <div className="p-4 bg-[var(--surface-card-inset)] border border-[var(--action-primary)]/60 rounded-lg space-y-2">
-                    <div className="caption-3 font-mono text-[var(--action-primary)]">
+                  <div className="p-4 bg-[var(--surface-card-inset)] border border-[var(--border-sand)] rounded-lg space-y-2">
+                    <div className="caption-3 font-mono text-[var(--text-metadata)]">
                       {item.documentB.docId} · {item.documentB.title} ·{' '}
                       {verB.version} · {item.documentB.section} · Page{' '}
                       {item.documentB.page}
@@ -695,8 +740,8 @@ export const ComparisonViewer: React.FC<ComparisonViewerProps> = ({
                     onClick={() => setSelectedFindingId(item.id)}
                     className={`text-left p-3.5 rounded-xl border cursor-pointer transition-colors ${
                       isSelected
-                        ? 'bg-[var(--surface-card-elevated)] border-[var(--action-primary)]'
-                        : 'bg-[var(--surface-card)] border-[var(--border-card)] hover:border-[var(--border-sand)]/40'
+                        ? 'bg-[var(--surface-card-elevated)] border-[var(--accent-gold)]'
+                        : 'bg-[var(--surface-card)] border-[var(--border-card)] hover:border-[var(--accent-gold)]/70'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2 caption-4 font-mono text-[var(--text-secondary)] mb-1.5">
@@ -884,15 +929,15 @@ export const ComparisonViewer: React.FC<ComparisonViewerProps> = ({
                         </div>
                       </div>
 
-                      <div className="flex flex-col justify-between p-5 bg-[var(--surface-card)] border border-[var(--action-primary)]/60 rounded-xl space-y-3">
+                      <div className="flex flex-col justify-between p-5 bg-[var(--surface-card)] border border-[var(--border-sand)] rounded-xl space-y-3">
                         <div className="space-y-4">
                           <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[var(--border-subtle)]">
                             <div className="flex items-center gap-2">
                               <Scales
                                 size={16}
-                                className="text-[var(--action-primary)] shrink-0"
+                                className="text-[var(--text-metadata)] shrink-0"
                               />
-                              <span className="caption-3 font-mono text-[var(--action-primary)]">
+                              <span className="caption-3 font-mono text-[var(--text-metadata)]">
                                 INSTRUMENT B · {activeFinding.documentB.docId} ·{' '}
                                 {verB.version}
                               </span>
@@ -905,7 +950,7 @@ export const ComparisonViewer: React.FC<ComparisonViewerProps> = ({
                           <h3 className="title-2 text-[var(--text-primary)]">
                             {activeFinding.documentB.title}
                           </h3>
-                          <div className="p-4 bg-[var(--surface-card-inset)] border border-[var(--action-primary)]/60 rounded-lg font-mono caption-2 text-[var(--text-secondary)]">
+                          <div className="p-4 bg-[var(--surface-card-inset)] border border-[var(--border-sand)] rounded-lg font-mono caption-2 text-[var(--text-secondary)]">
                             &ldquo;{activeFinding.documentB.passage}&rdquo;
                           </div>
                         </div>
@@ -913,7 +958,7 @@ export const ComparisonViewer: React.FC<ComparisonViewerProps> = ({
                         <div className="pt-3 border-t border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2 caption-4 font-mono text-[var(--text-secondary)]">
                           <span>
                             Effective window:{' '}
-                            <strong className="text-[var(--action-primary)]">
+                            <strong className="text-[var(--text-primary)]">
                               {activeFinding.documentB.effectiveDate}
                             </strong>
                           </span>

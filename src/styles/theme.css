@@ -1,54 +1,56 @@
 :root {
-  /* Forest Green × Sand Beige Brand Palette (Single Source of Truth) */
-  --stasis-forest: #203D32;
-  --stasis-dark-forest: #172F27;
-  --stasis-deep-forest: #13261F;
-  --stasis-elevated-forest: #1B362D;
-  --stasis-forest-surface: #304D40;
-  --stasis-sand-beige: #E9DFC9;
-  --stasis-warm-sand: #D9C9AC;
-  --stasis-soft-ivory: #F6F2E9;
-  --stasis-pure-paper: #FCFAF5;
-  --stasis-terracotta: #B98261;
-  --stasis-champagne: #C5AE83;
-  --stasis-sage: #9BA58A;
-  --stasis-dark-olive: #293B30;
-  --stasis-muted-grey: #788078;
-  --stasis-soft-border: #DCD4C4;
+  /* Forest Green × Sand Beige × Warm Ivory Brand Palette (Single Source of Truth) */
+  --stasis-forest: #123D32;
+  --stasis-deep-sage: #244C40;
+  --stasis-sand-beige: #E8DDC5;
+  --stasis-warm-ivory: #F5F1E8;
+  --stasis-pure-ivory: #FAF7F0;
+  --stasis-elevated-sand: #DFD1B4;
+  --stasis-muted-gold: #C49A6C;
+  --stasis-charcoal-green: #29362F;
+  --stasis-sage-ink: #42544A;
+  --stasis-muted-ink: #5D6E64;
+  --stasis-alert-ink: #8A3F2B;
 
-  /* Legacy alias mappings so any var(--bg-dark-*) resolves to Forest Green tones */
-  --bg-dark-0: var(--stasis-deep-forest);
-  --bg-dark-1: var(--stasis-dark-forest);
-  --bg-dark-2: var(--stasis-forest);
-  --bg-dark-3: var(--stasis-forest-surface);
-  --bg-dark-4: var(--stasis-forest-surface);
-  --bg-dark-warm: var(--stasis-elevated-forest);
+  /* Compatibility aliases */
+  --stasis-dark-forest: var(--stasis-forest);
+  --stasis-deep-forest: var(--stasis-forest);
+  --stasis-elevated-forest: var(--stasis-deep-sage);
+  --stasis-forest-surface: var(--stasis-deep-sage);
+  --stasis-soft-ivory: var(--stasis-warm-ivory);
+  --stasis-terracotta: var(--stasis-muted-gold);
+  --stasis-sage: var(--stasis-muted-ink);
 
-  /* Unified Semantic Hierarchy Tokens (100% Forest Green × Sand Beige Consistency) */
-  --surface-page: var(--stasis-dark-forest);               /* #172F27 - Main page background matching Hero & Navbar */
-  --surface-elevated: var(--stasis-elevated-forest);       /* #1B362D - Subtle tonal forest shift for thesis & CTA bands */
-  --surface-thesis: var(--stasis-elevated-forest);         /* #1B362D - Warm forest editorial thesis band */
-  --surface-footer: var(--stasis-deep-forest);             /* #13261F - Grounded deep forest institutional footer */
-  --surface-card: var(--stasis-forest);                    /* #203D32 - Primary card surface (matches Hero finding card) */
-  --surface-card-inner: var(--stasis-dark-forest);         /* #172F27 - Inset well inside a #203D32 card */
-  --surface-card-inset: var(--stasis-dark-forest);         /* #172F27 - Inset well inside a #203D32 card */
-  --surface-card-elevated: var(--stasis-forest-surface);   /* #304D40 - Elevated forest surface / inner card / icon badge */
-  --surface-nav: var(--stasis-dark-forest);                /* #172F27 - Deep forest navigation */
-  --surface-forest: var(--stasis-forest);                  /* #203D32 - Forest surface */
-  --surface-forest-card: var(--stasis-forest-surface);     /* #304D40 - Highlighted elevated forest card surface */
-  --surface-forest-elevated: var(--stasis-forest-surface); /* #304D40 - Elevated forest surface */
+  /* Unified Semantic Hierarchy Tokens (Warm Ivory Workspace · Sand Beige Panels · Forest Green Nav) */
+  --surface-page: var(--stasis-warm-ivory);                /* #F5F1E8 - Main workspace background */
+  --surface-elevated: var(--stasis-elevated-sand);         /* #DFD1B4 - Subtle elevated sand surface */
+  --surface-thesis: var(--stasis-sand-beige);              /* #E8DDC5 - Editorial band */
+  --surface-footer: var(--stasis-sand-beige);              /* #E8DDC5 - Subtle Sand Beige workspace footer */
+  --surface-card: var(--stasis-sand-beige);                /* #E8DDC5 - Content panels & cards */
+  --surface-card-inner: var(--stasis-pure-ivory);          /* #FAF7F0 - Reading well inside cards */
+  --surface-card-inset: var(--stasis-pure-ivory);          /* #FAF7F0 - Inset reading well inside panels */
+  --surface-card-elevated: var(--stasis-elevated-sand);    /* #DFD1B4 - Highlighted sand panel */
+  --surface-nav: var(--stasis-forest);                     /* #123D32 - Anchored Forest Green sidebar */
+  --surface-nav-hover: #1B4A3E;                            /* Subtle hover inside Forest Green nav */
+  --surface-forest: var(--stasis-deep-sage);               /* #244C40 - Deep Sage interactive accent fill */
+  --surface-forest-card: var(--stasis-deep-sage);          /* #244C40 - Deep Sage highlighted surface */
+  --surface-forest-elevated: #2E5E4F;                      /* Deep Sage hover fill */
 
-  --border-subtle: var(--stasis-forest-surface);           /* #304D40 - Section & inset borders */
-  --border-card: var(--stasis-forest-surface);             /* #304D40 - Standard card border */
-  --border-forest: var(--stasis-forest-surface);           /* #304D40 - Forest border */
-  --border-sand: var(--stasis-sand-beige);                 /* #E9DFC9 - Active & fine highlight border */
+  --border-subtle: #DDD0B5;                                /* Warm sand hairline border */
+  --border-card: #CFC0A2;                                  /* Card & panel border */
+  --border-forest: var(--stasis-deep-sage);                /* #244C40 - Nav divider & dark border */
+  --border-sand: var(--stasis-muted-gold);                 /* #C49A6C - Muted Gold active border & highlight */
 
-  --text-primary: var(--stasis-soft-ivory);                /* #F6F2E9 - Main warm ivory text */
-  --text-secondary: var(--stasis-sand-beige);              /* #E9DFC9 - Secondary sand beige text */
-  --text-muted: var(--stasis-sage);                        /* #9BA58A - Muted institutional sage text */
-  --text-metadata: var(--stasis-sage);                     /* #9BA58A - Metadata and evidence labels */
-  --action-primary: var(--stasis-terracotta);              /* #B98261 - Primary CTA muted terracotta */
-  --highlight-active: var(--stasis-sand-beige);            /* #E9DFC9 - Active state and fine highlights */
+  --text-primary: var(--stasis-charcoal-green);            /* #29362F - Charcoal Green body & headings */
+  --text-secondary: var(--stasis-sage-ink);                /* #42544A - Secondary copy on Ivory/Sand */
+  --text-muted: var(--stasis-muted-ink);                   /* #5D6E64 - Muted helper captions */
+  --text-metadata: var(--stasis-deep-sage);                /* #244C40 - Section eyebrows & evidence metadata */
+  --text-on-dark: var(--stasis-warm-ivory);                /* #F5F1E8 - Crisp Ivory text on Forest/Deep Sage */
+  --text-on-dark-muted: var(--stasis-sand-beige);          /* #E8DDC5 - Secondary Sand text on Forest Green */
+  --text-alert: var(--stasis-alert-ink);                   /* #8A3F2B - High-contrast alert copy on light surfaces */
+  --accent-gold: var(--stasis-muted-gold);                 /* #C49A6C - Restrained Muted Gold accent */
+  --action-primary: var(--stasis-deep-sage);               /* #244C40 - Primary Deep Sage CTA fill */
+  --highlight-active: var(--stasis-muted-gold);            /* #C49A6C - Active state & citation highlight */
 
   /* B1 Single Typeface System: Geist + Geist Mono only */
   --font-sans: 'Geist', -apple-system, BlinkMacSystemFont, sans-serif;

@@ -114,7 +114,7 @@ export const RegulatoryTemporalObligationsView: React.FC<
             onClick={() => setActiveSubTab('obligations')}
             className={`button-xsm py-1.5 px-3 rounded-md whitespace-nowrap shrink-0 cursor-pointer ${
               activeSubTab === 'obligations'
-                ? 'bg-[var(--surface-card-elevated)] text-[var(--text-primary)] border border-[var(--border-sand)]/30'
+                ? 'bg-[var(--action-primary)] text-[var(--text-on-dark)]'
                 : 'text-[var(--text-secondary)] hover:bg-[var(--surface-card-inset)]'
             }`}
           >
@@ -125,7 +125,7 @@ export const RegulatoryTemporalObligationsView: React.FC<
             onClick={() => setActiveSubTab('temporal')}
             className={`button-xsm py-1.5 px-3 rounded-md whitespace-nowrap shrink-0 cursor-pointer ${
               activeSubTab === 'temporal'
-                ? 'bg-[var(--surface-card-elevated)] text-[var(--text-primary)] border border-[var(--border-sand)]/30'
+                ? 'bg-[var(--action-primary)] text-[var(--text-on-dark)]'
                 : 'text-[var(--text-secondary)] hover:bg-[var(--surface-card-inset)]'
             }`}
           >
@@ -136,7 +136,7 @@ export const RegulatoryTemporalObligationsView: React.FC<
             onClick={() => setActiveSubTab('changes')}
             className={`button-xsm py-1.5 px-3 rounded-md whitespace-nowrap shrink-0 cursor-pointer ${
               activeSubTab === 'changes'
-                ? 'bg-[var(--surface-card-elevated)] text-[var(--text-primary)] border border-[var(--border-sand)]/30'
+                ? 'bg-[var(--action-primary)] text-[var(--text-on-dark)]'
                 : 'text-[var(--text-secondary)] hover:bg-[var(--surface-card-inset)]'
             }`}
           >
@@ -426,7 +426,7 @@ export const RegulatoryTemporalObligationsView: React.FC<
                           className={`caption-3 font-mono ${
                             obl.policyComparisonResult.status ===
                             'Potential Gap Identified'
-                              ? 'text-[var(--action-primary)]'
+                              ? 'text-[var(--text-alert)]'
                               : obl.policyComparisonResult.status ===
                                 'Not Found in Provided Policy'
                               ? 'text-[var(--text-muted)]'
@@ -520,7 +520,7 @@ export const RegulatoryTemporalObligationsView: React.FC<
                 {auditError && (
                   <div
                     role="alert"
-                    className="p-3 bg-[var(--surface-card-inset)] border border-[var(--action-primary)] rounded-lg flex items-center gap-2 caption-2 text-[var(--action-primary)]"
+                    className="p-3 bg-[var(--surface-card-inset)] border border-[var(--border-sand)] rounded-lg flex items-center gap-2 caption-2 text-[var(--text-alert)]"
                   >
                     <WarningCircle size={16} className="shrink-0" />
                     <span>{auditError}</span>
@@ -530,7 +530,7 @@ export const RegulatoryTemporalObligationsView: React.FC<
                 <button
                   type="submit"
                   disabled={isAuditing}
-                  className="w-full button-sm py-2 px-3 text-[var(--text-primary)] bg-[var(--action-primary)] hover:opacity-90 disabled:opacity-50 rounded-lg cursor-pointer"
+                  className="w-full button-sm py-2 px-3 text-[var(--text-on-dark)] bg-[var(--action-primary)] hover:bg-[var(--surface-forest-elevated)] disabled:opacity-50 rounded-lg cursor-pointer"
                 >
                   {isAuditing ? 'Auditing...' : 'Run audit'}
                 </button>
