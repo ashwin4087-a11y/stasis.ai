@@ -4,7 +4,7 @@ from functools import lru_cache
 
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import ArgumentError, SQLAlchemyError
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from app.core.config import settings
@@ -20,10 +20,16 @@ class Base(DeclarativeBase):
 
 @lru_cache(maxsize=1)
 def get_engine() -> Engine:
-    database_url = settings.get_database_url()
+    try:
+        database_url = settings.get_database_url()
+    except ValueError as exc:
+        raise BackendConfigurationError("DATABASE_URL is invalid.") from exc
     if not database_url:
         raise BackendConfigurationError("DATABASE_URL is not configured.")
-    return create_engine(database_url, pool_pre_ping=True, future=True)
+    try:
+        return create_engine(database_url, pool_pre_ping=True, future=True)
+    except ArgumentError as exc:
+        raise BackendConfigurationError("DATABASE_URL is invalid.") from exc
 
 
 @lru_cache(maxsize=1)
@@ -64,7 +70,12 @@ def dispose_engine() -> None:
 
 def verify_postgres_connection() -> dict:
     """Verifies PostgreSQL connectivity and pgvector extension readiness without disclosing host/version metadata."""
-    if not settings.get_database_url():
+    try:
+        database_url = settings.get_database_url()
+    except ValueError:
+        logger.error("PostgreSQL connection probe failed due to invalid DATABASE_URL.")
+        return {"connected": False, "vector_extension_available": False}
+    if not database_url:
         return {"connected": False, "vector_extension_available": False}
     try:
         with get_engine().connect() as conn:
@@ -81,5 +92,5 @@ def verify_postgres_connection() -> dict:
                 "vector_extension_available": vector_available,
             }
     except (SQLAlchemyError, BackendConfigurationError):
-        logger.exception("PostgreSQL connection probe failed.")
+        logger.error("PostgreSQL connection probe failed.")
         return {"connected": False, "vector_extension_available": False}

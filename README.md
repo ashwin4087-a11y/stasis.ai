@@ -118,9 +118,9 @@ python -m pip install -r requirements.txt
 Copy-Item .env.example .env
 ```
 
-Configure `DATABASE_URL` (pointing to your local PostgreSQL database with `vector` extension enabled), Ollama settings, `STASIS_API_TOKEN` (required outside `ENVIRONMENT=development`), and other values using `backend/.env.example` as the reference. Do not commit populated environment files.
+Configure `DATABASE_URL` (for example `postgresql+psycopg://username:password@localhost:5432/stasis`; bare `postgresql://` URLs are also normalized to the `psycopg` v3 dialect), Ollama settings, `STASIS_API_TOKEN` (required outside `ENVIRONMENT=development`), and other values using `backend/.env.example` as the reference. Do not commit populated environment files.
 
-Apply migrations and start FastAPI:
+Ensure your PostgreSQL database has the `pgvector` extension available (`CREATE EXTENSION IF NOT EXISTS vector;`), then apply migrations before starting FastAPI:
 
 ```powershell
 python -m alembic upgrade head
@@ -159,11 +159,11 @@ From the repository root:
 
 ```bash
 npm run lint
-node --test src/lib/api.test.ts src/lib/copilotCitationState.test.ts
+npx tsx --test src/lib/api.test.ts src/lib/copilotCitationState.test.ts
 npm run build
 ```
 
-The `lint` script currently runs TypeScript checking (`tsc --noEmit`); ESLint is not configured.
+The `lint` script currently runs TypeScript checking (`tsc --noEmit`); ESLint is not configured. Using `npx tsx --test` ensures TypeScript frontend tests run consistently across Node versions without depending on native Node TypeScript execution support.
 
 Run backend tests from the `backend` directory:
 
@@ -171,7 +171,7 @@ Run backend tests from the `backend` directory:
 python -m pytest
 ```
 
-The latest verified automated run passed **179 backend tests** (`pytest`) and **15 frontend unit tests** (`node --test`). These automated suites isolate database/Ollama/fetch boundaries with test doubles, while end-to-end verification exercises PostgreSQL (`pgvector`), Ollama (`qwen2.5:3b`), FastAPI, and Vite together; neither proves every possible research scenario has been evaluated.
+The latest verified automated run passed **184 backend tests** (`pytest`) and **15 frontend unit tests** (`npx tsx --test`). These automated suites isolate database/Ollama/fetch boundaries with test doubles, while end-to-end verification exercises PostgreSQL (`pgvector`), Ollama (`qwen2.5:3b`), FastAPI, and Vite together; neither proves every possible research scenario has been evaluated.
 
 ## Limitations and transparency
 

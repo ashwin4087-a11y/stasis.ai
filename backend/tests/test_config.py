@@ -169,3 +169,79 @@ def test_allowed_origins_include_vite_preview_and_reject_wildcard() -> None:
         Settings(_env_file=None, ALLOWED_ORIGINS=["*"])
 
 
+def test_database_url_normalizes_bare_postgresql_without_touching_other_dialects() -> None:
+    from app.core.config import normalize_database_url
+
+    explicit = Settings(
+        _env_file=None,
+        DATABASE_URL="postgresql+psycopg://username:password@localhost:5432/stasis",
+    )
+    assert (
+        explicit.get_database_url()
+        == "postgresql+psycopg://username:password@localhost:5432/stasis"
+    )
+
+    bare = Settings(
+        _env_file=None,
+        DATABASE_URL="  postgresql://username:p%40ss@localhost:5432/stasis?sslmode=require  ",
+    )
+    assert (
+        bare.get_database_url()
+        == "postgresql+psycopg://username:p%40ss@localhost:5432/stasis?sslmode=require"
+    )
+
+    upper = Settings(
+        _env_file=None,
+        DATABASE_URL="POSTGRESQL://username:password@localhost:5432/stasis",
+    )
+    assert (
+        upper.get_database_url()
+        == "postgresql+psycopg://username:password@localhost:5432/stasis"
+    )
+
+    assert normalize_database_url("") == ""
+    assert (
+        normalize_database_url("postgresql+asyncpg://user:pass@localhost:5432/stasis")
+        == "postgresql+asyncpg://user:pass@localhost:5432/stasis"
+    )
+    assert (
+        normalize_database_url("sqlite:///./local_test.db")
+        == "sqlite:///./local_test.db"
+    )
+
+
+@pytest.mark.parametrize(
+    "bad_url",
+    [
+        "not-a-database-url",
+        "postgresql://localhost",
+        "postgresql://username:secret-db-pass@localhost",
+        "postgresql+psycopg://username:secret-db-pass@/stasis",
+    ],
+)
+def test_invalid_database_url_is_rejected_without_exposing_credentials(
+    bad_url: str, monkeypatch, caplog
+) -> None:
+    from app.core.config import settings
+    from app.core.database import get_engine, verify_postgres_connection
+    from app.core.errors import BackendConfigurationError
+
+    with pytest.raises(ValidationError) as exc_info:
+        Settings(_env_file=None, DATABASE_URL=bad_url)
+    assert "secret-db-pass" not in str(exc_info.value)
+
+    caplog.clear()
+    monkeypatch.setattr(settings, "DATABASE_URL", SecretStr(bad_url))
+    get_engine.cache_clear()
+    try:
+        with pytest.raises(BackendConfigurationError) as cfg_exc:
+            get_engine()
+        assert "secret-db-pass" not in str(cfg_exc.value)
+
+        probe = verify_postgres_connection()
+        assert probe == {"connected": False, "vector_extension_available": False}
+        assert "secret-db-pass" not in caplog.text
+    finally:
+        get_engine.cache_clear()
+
+

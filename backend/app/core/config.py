@@ -1,6 +1,7 @@
 from pathlib import Path
+from urllib.parse import urlsplit
 
-from pydantic import Field, SecretStr, model_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.core.prompts import (
@@ -25,11 +26,31 @@ def read_secret(value: SecretStr | str | None) -> str:
     return str(value or "")
 
 
+def normalize_database_url(raw_url: str) -> str:
+    """Normalize bare postgresql:// URLs to psycopg v3 without altering other dialects."""
+    cleaned = raw_url.strip()
+    if not cleaned:
+        return ""
+    parsed = urlsplit(cleaned)
+    scheme = parsed.scheme.lower()
+    if scheme in {"postgresql", "postgresql+psycopg"}:
+        suffix = cleaned[len(parsed.scheme) :]
+        if not suffix.startswith("://") or not parsed.hostname or not parsed.path.strip("/"):
+            raise ValueError(
+                "DATABASE_URL must be a valid PostgreSQL connection URL including host and database name."
+            )
+        return f"postgresql+psycopg{suffix}"
+    if not scheme or "://" not in cleaned:
+        raise ValueError("DATABASE_URL must be a valid SQLAlchemy database URL.")
+    return cleaned
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=_DEFAULT_ENV_FILE,
         env_file_encoding="utf-8",
         case_sensitive=True,
+        hide_input_in_errors=True,
     )
 
     PROJECT_NAME: str = "STASIS.ai Legal Intelligence Engine"
@@ -85,10 +106,18 @@ class Settings(BaseSettings):
         return is_development_environment(self.ENVIRONMENT)
 
     def get_database_url(self) -> str:
-        return read_secret(self.DATABASE_URL).strip()
+        return normalize_database_url(read_secret(self.DATABASE_URL))
 
     def get_api_token(self) -> str:
         return read_secret(self.STASIS_API_TOKEN).strip()
+
+    @field_validator("DATABASE_URL", mode="after")
+    @classmethod
+    def _validate_and_normalize_database_url(cls, value: SecretStr) -> SecretStr:
+        raw_db_url = read_secret(value)
+        if not raw_db_url.strip():
+            return SecretStr("")
+        return SecretStr(normalize_database_url(raw_db_url))
 
     @model_validator(mode="after")
     def _validate_security_posture(self) -> "Settings":
