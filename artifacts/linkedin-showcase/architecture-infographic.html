@@ -1,0 +1,458 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=1600, height=900, initial-scale=1.0" />
+<title>STASIS.ai â€” Architecture of Evidence</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 1600px;
+    height: 900px;
+    overflow: hidden;
+    background: #F5F1E8;
+    color: #29362F;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+  .canvas {
+    width: 1600px;
+    height: 900px;
+    padding: 20px 32px 18px 32px;
+    display: flex;
+    flex-direction: column;
+    gap: 13px;
+    background: linear-gradient(160deg, #F5F1E8 0%, #EFE8D6 100%);
+  }
+  .header {
+    background: #123D32;
+    color: #F5F1E8;
+    border-radius: 14px;
+    padding: 15px 24px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    border: 1.5px solid #244C40;
+  }
+  .brand-row {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+  }
+  .logo-container {
+    display: inline-flex;
+    align-items: center;
+    flex-shrink: 0;
+  }
+  .brand-logo-img {
+    height: 34px;
+    width: auto;
+    object-fit: contain;
+    display: block;
+  }
+  .brand-divider {
+    width: 1px;
+    height: 32px;
+    background: #2E5E4F;
+    flex-shrink: 0;
+  }
+  .header h1 {
+    font-size: 23px;
+    font-weight: 650;
+    letter-spacing: -0.02em;
+    color: #FAF7F0;
+  }
+  .header .sub {
+    font-size: 12.5px;
+    color: #E8DDC5;
+    margin-top: 2px;
+    white-space: nowrap;
+  }
+  .header-pill {
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+    font-size: 11px;
+    color: #E8DDC5;
+    background: #244C40;
+    border: 1px solid #C49A6C;
+    padding: 7px 14px;
+    border-radius: 999px;
+    letter-spacing: 0.04em;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .main-grid {
+    flex: 1;
+    display: grid;
+    grid-template-columns: 330px 1fr 345px;
+    gap: 18px;
+    min-height: 0;
+  }
+
+  .panel {
+    background: #E8DDC5;
+    border: 1.5px solid #CFC0A2;
+    border-radius: 14px;
+    padding: 13px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+    min-height: 0;
+  }
+  .panel-dark {
+    background: #123D32;
+    border: 1.5px solid #244C40;
+    color: #F5F1E8;
+  }
+  .eyebrow {
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    color: #244C40;
+    text-transform: uppercase;
+  }
+  .panel-dark .eyebrow { color: #C49A6C; }
+  .panel-title {
+    font-size: 16px;
+    font-weight: 650;
+    color: #123D32;
+    margin-top: 2px;
+  }
+  .panel-dark .panel-title { color: #FAF7F0; }
+
+  .card {
+    background: #FAF7F0;
+    border: 1px solid #DDD0B5;
+    border-radius: 10px;
+    padding: 9px 12px;
+  }
+  .panel-dark .card {
+    background: #244C40;
+    border: 1px solid #2E5E4F;
+    color: #F5F1E8;
+  }
+  .card-dark {
+    background: #123D32;
+    border: 1.5px solid #C49A6C;
+    border-radius: 10px;
+    padding: 10px 13px;
+    color: #F5F1E8;
+  }
+  .card-title {
+    font-size: 13px;
+    font-weight: 650;
+    color: #123D32;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 4px;
+  }
+  .panel-dark .card-title { color: #FAF7F0; }
+  .card-dark .card-title { color: #FAF7F0; }
+
+  .tag {
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+    font-size: 10px;
+    padding: 2px 7px;
+    border-radius: 5px;
+    background: #E8DDC5;
+    color: #244C40;
+    border: 1px solid #CFC0A2;
+    white-space: nowrap;
+  }
+  .panel-dark .tag {
+    background: #123D32;
+    color: #C49A6C;
+    border: 1px solid #C49A6C;
+  }
+
+  .card p, .card li, .card-dark li {
+    font-size: 11.4px;
+    line-height: 1.4;
+    color: #42544A;
+  }
+  .panel-dark .card p, .panel-dark .card li, .card-dark li {
+    color: #E8DDC5;
+  }
+  ul { padding-left: 15px; }
+  li { margin-bottom: 2px; }
+  li:last-child { margin-bottom: 0; }
+  code {
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+    font-size: 10.6px;
+    background: #E8DDC5;
+    padding: 1px 4px;
+    border-radius: 4px;
+    color: #123D32;
+  }
+  .panel-dark code, .card-dark code {
+    background: #123D32;
+    color: #E8DDC5;
+    border: 1px solid #2E5E4F;
+  }
+
+  .dual-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+  }
+  .arrow-down {
+    text-align: center;
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+    font-size: 11px;
+    font-weight: 700;
+    color: #244C40;
+    letter-spacing: 0.05em;
+    line-height: 1;
+  }
+  .step-num {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 19px;
+    height: 19px;
+    border-radius: 5px;
+    background: #123D32;
+    color: #FAF7F0;
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+    font-size: 10.5px;
+    font-weight: 700;
+    margin-right: 6px;
+  }
+
+  .db-box {
+    background: #244C40;
+    color: #F5F1E8;
+    border-radius: 10px;
+    padding: 10px 12px;
+    border: 1px solid #123D32;
+  }
+  .db-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1fr;
+    gap: 7px;
+    margin-top: 6px;
+  }
+  .db-mini {
+    background: #123D32;
+    border: 1px solid #2E5E4F;
+    border-radius: 7px;
+    padding: 6px 7px;
+  }
+  .db-mini strong {
+    display: block;
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+    font-size: 10px;
+    color: #C49A6C;
+    margin-bottom: 2px;
+    word-break: break-word;
+  }
+  .db-mini span {
+    font-size: 10px;
+    color: #E8DDC5;
+    line-height: 1.28;
+    display: block;
+  }
+
+  .footer-bar {
+    background: #E8DDC5;
+    border: 1.5px solid #CFC0A2;
+    border-radius: 10px;
+    padding: 9px 18px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 11.5px;
+    color: #42544A;
+  }
+  .footer-bar code {
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+    background: #FAF7F0;
+    border: 1px solid #DDD0B5;
+    padding: 2px 7px;
+    border-radius: 5px;
+    color: #123D32;
+    font-size: 11px;
+  }
+</style>
+</head>
+<body>
+  <div class="canvas">
+    <div class="header">
+      <div class="brand-row">
+        <div class="logo-container">
+          <img
+            src="../../public/assets/stasis-logo.png"
+            alt="STASIS.ai"
+            class="brand-logo-img"
+          />
+        </div>
+        <div class="brand-divider"></div>
+        <div>
+          <h1>STASIS.ai â€” Architecture of Evidence</h1>
+          <div class="sub">System Architecture Diagram Â· Hybrid Retrieval, Citation Verification &amp; Legal Reasoning Platform (FastAPI / PostgreSQL + pgvector / Ollama)</div>
+        </div>
+      </div>
+      <div class="header-pill">SYSTEM ARCHITECTURE Â· VERIFIED CODEBASE TOPOLOGY</div>
+    </div>
+
+    <div class="main-grid">
+      <!-- LEFT COLUMN: INGESTION & STORAGE -->
+      <div class="panel">
+        <div>
+          <div class="eyebrow">01 Â· Deterministic Ingestion &amp; Storage</div>
+          <div class="panel-title">PDF Extraction &amp; Persistence</div>
+        </div>
+
+        <div class="card">
+          <div class="card-title"><span><span class="step-num">1</span>PyMuPDF Text Extraction</span><span class="tag">ingestion.py</span></div>
+          <ul>
+            <li>Validates <code>.pdf</code>, <code>%PDF-</code> signature, size (&le;25 MB), &amp; SHA-256 uniqueness</li>
+            <li>Rejects encrypted or textless PDFs (<code>HTTP 422</code>; OCR not implemented)</li>
+            <li>Preserves exact per-page <code>source_text</code> for verification</li>
+          </ul>
+        </div>
+
+        <div class="card">
+          <div class="card-title"><span><span class="step-num">2</span>Domain Chunking &amp; Embeddings</span><span class="tag">domains.py</span></div>
+          <ul>
+            <li><strong>Legal profile:</strong> Section / Rule / Clause + temporal bounds</li>
+            <li><strong>Academic profile:</strong> Abstract / Intro / Numbered / Roman</li>
+            <li>Chunks &le;1600 chars &rarr; <code>all-MiniLM-L6-v2</code> (384 dims)</li>
+          </ul>
+        </div>
+
+        <div class="db-box">
+          <div class="card-title" style="color:#FAF7F0; margin-bottom:2px;">
+            <span><span class="step-num" style="background:#C49A6C;color:#123D32;">3</span>PostgreSQL 18 + pgvector</span>
+            <span class="tag" style="background:#123D32;color:#E8DDC5;border-color:#C49A6C;">Relational + Vector</span>
+          </div>
+          <div style="font-size:11px;color:#E8DDC5;">Domain-scoped persistence via SQLAlchemy 2 &amp; Alembic migrations</div>
+          <div class="db-grid">
+            <div class="db-mini">
+              <strong>documents</strong>
+              <span>domain, SHA-256, temporal dates</span>
+            </div>
+            <div class="db-mini">
+              <strong>document_pages</strong>
+              <span>raw PyMuPDF text per page</span>
+            </div>
+            <div class="db-mini">
+              <strong>document_chunks</strong>
+              <span>vector(384) HNSW + GIN tsvector</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title"><span><span class="step-num">4</span>Deterministic Version Diff</span><span class="tag">No LLM</span></div>
+          <p><code>document_comparison.py</code> aligns persisted chunks across versions (<code>v1&rarr;v2</code>) using exact section/text pairs, LIS reorder detection, <code>SequenceMatcher</code> / Jaccard scoring, and word-level diffs.</p>
+        </div>
+      </div>
+
+      <!-- CENTER COLUMN: RAG PIPELINE & CITATION VERIFICATION -->
+      <div class="panel">
+        <div>
+          <div class="eyebrow">02 Â· Evidence-Grounded RAG &amp; Verification Gate</div>
+          <div class="panel-title">Hybrid Retrieval, Local Inference &amp; Source Traceability</div>
+        </div>
+
+        <div class="dual-row">
+          <div class="card">
+            <div class="card-title"><span><span class="step-num">A</span>Semantic Vector Branch</span><span class="tag">pgvector HNSW</span></div>
+            <p>Cosine distance search over <code>vector(384)</code> (<code>m=16</code>, <code>ef=64</code>), cutoff <code>&le; 0.80</code>, top 30 candidates filtered by <code>domain</code>, <code>documentIds</code>, and half-open legal dates <code>[effective_from, effective_until)</code>.</p>
+          </div>
+          <div class="card">
+            <div class="card-title"><span><span class="step-num">B</span>Lexical Keyword Branch</span><span class="tag">PostgreSQL FTS</span></div>
+            <p>Stop-word-aware OR query via <code>websearch_to_tsquery('simple')</code> preserving legal negations &amp; dotted section numbers; scored with <code>ts_rank_cd</code> over stored GIN <code>search_vector</code> (top 30).</p>
+          </div>
+        </div>
+
+        <div class="arrow-down">&darr;&nbsp;&nbsp; Merge Candidate Ranks &amp; Filter Relevance &nbsp;&nbsp;&darr;</div>
+
+        <div class="dual-row">
+          <div class="card">
+            <div class="card-title"><span><span class="step-num">5</span>Reciprocal Rank Fusion</span><span class="tag">RRF_K = 60</span></div>
+            <p>Combines semantic and lexical rankings (<code>sum(1 / (60 + rank))</code>) offloaded via <code>run_in_threadpool</code>; releases DB read session cleanly before model inference.</p>
+          </div>
+          <div class="card">
+            <div class="card-title"><span><span class="step-num">6</span>Cross-Encoder Reranker</span><span class="tag">MiniLM-L-6-v2</span></div>
+            <p>Scores candidate pairs, drops below <code>RERANK_MIN_SCORE (-8.5)</code>, selects up to 6 passages (capped &le;4 per doc), and expands adjacent same-page neighbor context.</p>
+          </div>
+        </div>
+
+        <div class="arrow-down">&darr;&nbsp;&nbsp; Evidence [1..k] Only (Zero Evidence &rarr; Immediate Abstention) &nbsp;&nbsp;&darr;</div>
+
+        <div class="card" style="background:#FAF7F0; border:1.5px solid #C49A6C;">
+          <div class="card-title"><span><span class="step-num">7</span>Local LLM Generation via Ollama</span><span class="tag">127.0.0.1:11434 Â· qwen2.5:3b</span></div>
+          <p><code>OllamaLLMService</code> invokes local <code>/api/generate</code> with strict JSON schema (<code>CopilotModelOutput</code>, <code>temperature=0.0</code>, <code>seed=42</code>). Returns <code>directStatutorySummary</code>, <code>contextualInference</code>, and index-bound <code>verbatimQuote</code> citations.</p>
+        </div>
+
+        <div class="arrow-down">&darr;&nbsp;&nbsp; Post-Generation Determinism Gate &nbsp;&nbsp;&darr;</div>
+
+        <div class="card-dark">
+          <div class="card-title"><span><span class="step-num" style="background:#C49A6C;color:#123D32;">8</span>Citation Verification &amp; Fail-Closed Integrity</span><span class="tag" style="background:#244C40;color:#E8DDC5;border-color:#C49A6C;">source_verification.py</span></div>
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:4px;">
+            <ul>
+              <li><strong>Multi-Pass Exact Traceability:</strong> Unicode quotes, ligatures (<code>ff/fi/fl</code>), soft hyphens, &amp; PDF line-wrap splits checked against chunk + raw page.</li>
+              <li><strong>Deterministic Recovery:</strong> Window &amp; multi-segment span extraction for clipped or ellipsis-joined quotes.</li>
+            </ul>
+            <ul>
+              <li><strong>Integrity Guards:</strong> Rejects altered numbers, flipped negations, token repetition loops, &amp; cross-block citations.</li>
+              <li><strong>Bounded Outcomes:</strong> Diagnostic retry &rarr; verified / partial disclosure / abstention, or fail-closed <code>HTTP 502</code>.</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+
+      <!-- RIGHT COLUMN: LEGAL REASONING, TOOLS & APPLICATION ARCHITECTURE -->
+      <div class="panel panel-dark">
+        <div>
+          <div class="eyebrow">03 Â· Reasoning Modules &amp; Application Stack</div>
+          <div class="panel-title">Legal Analysis &amp; API Boundaries</div>
+        </div>
+
+        <div class="card">
+          <div class="card-title"><span>Three-Layer Legal Reasoning</span><span class="tag">legal_reasoning.py</span></div>
+          <ul>
+            <li><code>POST /api/v1/findings/compare</code> evaluates provision pairs across semantic, legal, &amp; applicability layers</li>
+            <li>Explicit verdicts incl. <code>Insufficient evidence</code></li>
+          </ul>
+        </div>
+
+        <div class="card">
+          <div class="card-title"><span>Policy Audit &amp; Claims</span><span class="tag">claims.py Â· policy_audit.py</span></div>
+          <ul>
+            <li>Extracts structured obligations, deadlines, thresholds &amp; exceptions</li>
+            <li>Audits internal policy texts against statutory duties for gap analysis</li>
+          </ul>
+        </div>
+
+        <div class="card">
+          <div class="card-title"><span>API Security &amp; Schema Gate</span><span class="tag">security.py Â· main.py</span></div>
+          <ul>
+            <li><code>require_api_key</code> enforces <code>X-Stasis-Api-Key</code> outside local dev</li>
+            <li>Pydantic input validation, CORS allowlist &amp; sanitized error handlers</li>
+          </ul>
+        </div>
+
+        <div class="card">
+          <div class="card-title"><span>Frontend User Journey</span><span class="tag">React 19 Â· Vite 8</span></div>
+          <p>Editorial landing experience (<code>/</code> with Lenis smooth scroll) transitions into <code>/workspace</code>: Document Library, Legal Copilot, Citation Inspector, Comparison, &amp; Legal Tools.</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="footer-bar">
+      <div><strong>Core Principle:</strong> Architecture of Evidence â€” Answers never outrun verified source passages.</div>
+      <div>
+        Frontend: <code>React 19 + TypeScript + Vite 8</code> &nbsp;&middot;&nbsp;
+        Backend: <code>FastAPI + SQLAlchemy 2 + Alembic</code> &nbsp;&middot;&nbsp;
+        Storage: <code>PostgreSQL 18 + pgvector HNSW + GIN FTS</code>
+      </div>
+    </div>
+  </div>
+</body>
+</html>
+

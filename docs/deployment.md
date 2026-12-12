@@ -289,3 +289,75 @@ server {
 2. Restore the previous frontend `dist/` bundle.
 3. If the failed release included a schema migration (`alembic upgrade`), restore the pre-deployment PostgreSQL backup (`pg_restore` / `psql`) paired with the matching `STORAGE_DIR` snapshot before restarting Uvicorn, or run `alembic downgrade` only if you have verified the downgrade path on staging.
 4. Restart Uvicorn (`127.0.0.1:8000`), reload Caddy/Nginx, and verify `/api/v1/health` returns `"status": "ok"`.
+
+---
+
+## 9. Private Tailscale Serve Setup (Windows Host)
+
+For private single-operator or tailnet-only access on Windows without exposing public ports, Tailscale Serve can terminate private HTTPS on your `*.ts.net` MagicDNS hostname while FastAPI, PostgreSQL (`pgvector`), and Ollama remain bound to localhost.
+
+- **Never use `tailscale funnel` on `:443`** for private deployments (`funnel` exposes the target port to the public internet and overwrites `:443` Serve). If exposing the read-only Public Evaluator Mode concurrently on `:8443` → `127.0.0.1:8001`, follow [docs/evaluator-runbook.md](evaluator-runbook.md).
+- [vite.config.ts](../vite.config.ts) permits `.ts.net` hostnames and proxies `/api/v1` and `/health` to `http://127.0.0.1:8000` in both `server` (`5173`) and `preview` (`4173`) modes.
+- Keep `backend/.env` at local defaults or ensure `ENVIRONMENT="development"` with `STASIS_API_TOKEN` empty when using Tailscale Serve directly (because Tailscale Serve alone does not inject `X-Stasis-Api-Key`). For `ENVIRONMENT="production"`, place Caddy v2.10.0+ or Nginx in front of FastAPI as shown in Section 6.
+
+### Repeatable Startup Script
+
+From the repository root in PowerShell:
+
+```powershell
+# Development server mode (127.0.0.1:5173) without modifying Tailscale Serve:
+.\scripts\start-private-tailscale.ps1 -Mode dev
+
+# Built production bundle preview mode (builds dist/ first, then serves on 127.0.0.1:4173):
+.\scripts\start-private-tailscale.ps1 -Mode preview
+
+# Opt in to enabling Tailscale Serve if no Serve rule is already configured:
+.\scripts\start-private-tailscale.ps1 -Mode preview -EnableTailscaleServe
+```
+
+Note: `vite preview` (`-Mode preview`) is an intermediate local server for the built `dist/` bundle, not a hardened final production web server (use Caddy v2.10.0+ or Nginx from Section 6 for final production).
+
+The script refuses to start if ports `8000`, `5173`, or `4173` are already occupied, preserves any existing Tailscale Serve configuration, saves and restores shell environment variables, and automatically falls back to `python -S` with `PYTHONPATH` if `backend/.venv/Scripts/python.exe` is missing (avoiding system `site-packages` conflicts such as mismatched `torchvision`).
+
+### Exact Manual Startup Commands
+
+**Terminal 1 — FastAPI backend (`127.0.0.1:8000`):**
+
+```powershell
+# If backend/.venv/Scripts/python.exe exists:
+Set-Location backend
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+
+# Fallback if backend/.venv/Scripts/python.exe is absent:
+$env:PYTHONNOUSERSITE = "1"
+$env:PYTHONPATH = "$PWD\backend;$PWD\backend\.venv\Lib\site-packages"
+Set-Location backend
+python -S -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+**Terminal 2 — Frontend (dev `:5173` or preview `:4173`):**
+
+```powershell
+$env:VITE_STASIS_API_BASE_URL = "/api/v1"
+
+# Dev mode:
+npm run dev -- --host 127.0.0.1 --port 5173 --strictPort --bypass-lock
+
+# Or built-bundle preview mode:
+npm run build
+npm run preview -- --host 127.0.0.1 --port 4173 --strictPort --bypass-lock
+```
+
+**Terminal 3 — Private Tailscale Serve (never Funnel):**
+
+```powershell
+& "C:\Program Files\Tailscale\tailscale.exe" serve status
+& "C:\Program Files\Tailscale\tailscale.exe" serve --bg 5173   # or 4173 for preview
+```
+
+### Phone Verification Checklist (Tailscale Connected)
+
+1. Open the private `https://<machine>.<tailnet>.ts.net` URL on your tailnet-connected phone.
+2. Upload a text-based PDF in **Documents** (`Upload`) and verify indexing succeeds (`HTTP 201`) and appears in the live document list.
+3. Ask a Copilot question against the uploaded document and inspect the verified source citation passage.
+4. Upload a second version (or distinct document) and run **Comparison -> Version Diff** to verify version lineage and mobile passage-diff cards.
