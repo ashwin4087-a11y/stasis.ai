@@ -5,6 +5,7 @@ import test from 'node:test';
 
 import {
   createStasisApiClient,
+  registerUnauthorizedHandler,
   resolveApiEndpoints,
   stasisApi,
   toIsoDateOrNull,
@@ -491,9 +492,86 @@ test('same-origin proxy base URL resolves /health and /api/v1/health without sen
 
     await assert.rejects(
       () => proxyClient.listDocuments(),
-      /API authentication failed \(HTTP 401\).*X-Stasis-Api-Key/
+      /Authentication required \(HTTP 401\).*X-Stasis-Api-Key/
     );
   } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('evaluator session auth methods handle 404/401/200 and trigger unauthorized redirect callback', async () => {
+  const originalFetch = globalThis.fetch;
+  let unauthorizedCount = 0;
+  registerUnauthorizedHandler(() => {
+    unauthorizedCount += 1;
+  });
+
+  try {
+    const client = createStasisApiClient({ apiBaseUrl: '/api/v1' });
+
+    // Non-evaluator mode (GET /api/auth/session -> 404)
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ detail: 'Not Found' }), {
+        status: 404,
+        headers: { 'Content-Type': 'application/json' },
+      })) as typeof fetch;
+    assert.deepEqual(await client.getAuthSession(), {
+      evaluatorMode: false,
+      role: null,
+    });
+
+    // Evaluator mode unauthenticated (401 -> login required without triggering loop)
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ detail: 'Authentication required.' }), {
+        status: 401,
+        headers: { 'Content-Type': 'application/json' },
+      })) as typeof fetch;
+    assert.deepEqual(await client.getAuthSession(), {
+      evaluatorMode: true,
+      role: null,
+    });
+    assert.equal(unauthorizedCount, 0);
+
+    // Failed evaluator login throws generic message without triggering unauthorized callback
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ detail: 'Invalid credentials' }), {
+        status: 401,
+        headers: { 'Content-Type': 'application/json' },
+      })) as typeof fetch;
+    await assert.rejects(() => client.loginEvaluator('bad-pw'), /Invalid credentials/);
+    assert.equal(unauthorizedCount, 0);
+
+    // Authenticated session + same-origin credentials + CSRF header on API call
+    const recorded: { url: string; credentials?: RequestCredentials; csrf?: string | null }[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      recorded.push({
+        url: String(input),
+        credentials: init?.credentials,
+        csrf: headers.get('X-Requested-With'),
+      });
+      return new Response(JSON.stringify({ role: 'evaluator' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }) as typeof fetch;
+
+    const loginRes = await client.loginEvaluator('valid-20-character-password');
+    assert.equal(loginRes.role, 'evaluator');
+    assert.equal(recorded[0].url, '/api/auth/login');
+    assert.equal(recorded[0].credentials, 'same-origin');
+    assert.equal(recorded[0].csrf, 'STASIS');
+
+    // Subsequent 401 on business API triggers unauthorized redirect handler
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ detail: 'Authentication required.' }), {
+        status: 401,
+        headers: { 'Content-Type': 'application/json' },
+      })) as typeof fetch;
+    await assert.rejects(() => client.listDocuments(), /HTTP 401/);
+    assert.equal(unauthorizedCount, 1);
+  } finally {
+    registerUnauthorizedHandler(null);
     globalThis.fetch = originalFetch;
   }
 });

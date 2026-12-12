@@ -1,4 +1,5 @@
 from pathlib import Path
+from typing import Literal
 from urllib.parse import urlsplit
 
 from pydantic import Field, SecretStr, field_validator, model_validator
@@ -93,6 +94,30 @@ class Settings(BaseSettings):
     # API authentication token enforced through X-Stasis-Api-Key
     STASIS_API_TOKEN: SecretStr = SecretStr("")
 
+    # Public Evaluator Mode (gated behind STASIS_EVALUATOR_MODE=true; off by default)
+    STASIS_EVALUATOR_MODE: bool = False
+    STASIS_EVALUATOR_PASSWORD: SecretStr = SecretStr("")
+    STASIS_EVALUATOR_PASSWORD_HASH: SecretStr = SecretStr("")
+    STASIS_EVALUATOR_SESSION_SECRET: SecretStr = SecretStr("")
+    STASIS_EVALUATOR_DATABASE_URL: SecretStr = SecretStr("")
+    STASIS_EVALUATOR_COOKIE_SECURE: bool = True
+    STASIS_EVALUATOR_COOKIE_SAMESITE: Literal["strict", "lax"] = "strict"
+    STASIS_EVALUATOR_SESSION_TTL_SECONDS: int = Field(default=14400, gt=0)
+    STASIS_EVALUATOR_IDLE_TIMEOUT_SECONDS: int = Field(default=1800, gt=0)
+    STASIS_EVALUATOR_TRUSTED_PROXY_HOPS: int = Field(default=1, ge=0, le=5)
+    STASIS_EVALUATOR_LOGIN_MAX_ATTEMPTS_PER_IP: int = Field(default=5, gt=0)
+    STASIS_EVALUATOR_LOGIN_WINDOW_SECONDS: int = Field(default=300, gt=0)
+    STASIS_EVALUATOR_LOGIN_GLOBAL_FAILURE_LIMIT: int = Field(default=20, gt=0)
+    STASIS_EVALUATOR_LOGIN_LOCKOUT_SECONDS: int = Field(default=300, gt=0)
+    STASIS_EVALUATOR_COPILOT_MAX_ATTEMPTS_PER_IP: int = Field(default=12, gt=0)
+    STASIS_EVALUATOR_COPILOT_WINDOW_SECONDS: int = Field(default=300, gt=0)
+    STASIS_EVALUATOR_COPILOT_CONCURRENCY: int = Field(default=1, ge=1, le=2)
+    STASIS_EVALUATOR_COPILOT_TIMEOUT_SECONDS: float = Field(default=90.0, gt=0)
+    STASIS_EVALUATOR_COPILOT_MAX_QUERY_CHARS: int = Field(default=600, ge=2, le=1500)
+    STASIS_EVALUATOR_DIST_DIR: str = "../dist"
+    STASIS_EVALUATOR_HOST: str = "127.0.0.1"
+    STASIS_EVALUATOR_PORT: int = Field(default=8001, ge=1024, le=65535)
+
     ALLOWED_ORIGINS: list[str] = [
         "http://localhost:3000",
         "http://127.0.0.1:3000",
@@ -109,10 +134,27 @@ class Settings(BaseSettings):
     def get_database_url(self) -> str:
         return normalize_database_url(read_secret(self.DATABASE_URL))
 
+    def get_evaluator_database_url(self) -> str:
+        return normalize_database_url(read_secret(self.STASIS_EVALUATOR_DATABASE_URL))
+
+    def get_active_database_url(self) -> str:
+        if self.STASIS_EVALUATOR_MODE:
+            return self.get_evaluator_database_url()
+        return self.get_database_url()
+
     def get_api_token(self) -> str:
         return read_secret(self.STASIS_API_TOKEN).strip()
 
-    @field_validator("DATABASE_URL", mode="after")
+    def get_evaluator_password(self) -> str:
+        return read_secret(self.STASIS_EVALUATOR_PASSWORD)
+
+    def get_evaluator_password_hash(self) -> str:
+        return read_secret(self.STASIS_EVALUATOR_PASSWORD_HASH).strip()
+
+    def get_evaluator_session_secret(self) -> str:
+        return read_secret(self.STASIS_EVALUATOR_SESSION_SECRET).strip()
+
+    @field_validator("DATABASE_URL", "STASIS_EVALUATOR_DATABASE_URL", mode="after")
     @classmethod
     def _validate_and_normalize_database_url(cls, value: SecretStr) -> SecretStr:
         raw_db_url = read_secret(value)
@@ -127,11 +169,65 @@ class Settings(BaseSettings):
             raise ValueError(
                 "Wildcard '*' is not allowed in ALLOWED_ORIGINS; configure explicit origins."
             )
-        if not self.is_development and not self.get_api_token():
+        if not self.is_development and not self.STASIS_EVALUATOR_MODE and not self.get_api_token():
             raise ValueError(
                 "STASIS_API_TOKEN must be configured when ENVIRONMENT is not a local development environment."
             )
+        if self.STASIS_EVALUATOR_MODE:
+            self._validate_evaluator_settings()
         return self
+
+    def _validate_evaluator_settings(self) -> None:
+        password = self.get_evaluator_password()
+        password_hash = self.get_evaluator_password_hash()
+        if password_hash:
+            parts = password_hash.split("$")
+            if len(parts) != 3 or parts[0] != "scrypt" or not parts[1] or not parts[2]:
+                raise ValueError(
+                    "STASIS_EVALUATOR_PASSWORD_HASH must use the scrypt$<salt_hex>$<hash_hex> format."
+                )
+            try:
+                bytes.fromhex(parts[1])
+                bytes.fromhex(parts[2])
+            except ValueError as exc:
+                raise ValueError(
+                    "STASIS_EVALUATOR_PASSWORD_HASH contains invalid hex encoding."
+                ) from exc
+        elif len(password.strip()) < 20:
+            raise ValueError(
+                "STASIS_EVALUATOR_PASSWORD must be at least 20 characters in evaluator mode."
+            )
+
+        if len(self.get_evaluator_session_secret()) < 32:
+            raise ValueError(
+                "STASIS_EVALUATOR_SESSION_SECRET must be at least 32 characters in evaluator mode."
+            )
+
+        eval_db_url = self.get_evaluator_database_url()
+        if not eval_db_url:
+            raise ValueError(
+                "STASIS_EVALUATOR_DATABASE_URL must be configured when STASIS_EVALUATOR_MODE=true."
+            )
+        dev_db_url = self.get_database_url()
+        if dev_db_url:
+            parsed_eval = urlsplit(eval_db_url)
+            parsed_dev = urlsplit(dev_db_url)
+            if (
+                eval_db_url == dev_db_url
+                or (
+                    (parsed_eval.hostname or "").lower() == (parsed_dev.hostname or "").lower()
+                    and parsed_eval.port == parsed_dev.port
+                    and parsed_eval.path.strip("/") == parsed_dev.path.strip("/")
+                )
+            ):
+                raise ValueError(
+                    "STASIS_EVALUATOR_DATABASE_URL must target a separate demo database from DATABASE_URL."
+                )
+
+        if self.STASIS_EVALUATOR_HOST.strip().lower() not in {"127.0.0.1", "localhost", "::1"}:
+            raise ValueError(
+                "STASIS_EVALUATOR_HOST must remain bound to a loopback address (127.0.0.1, localhost, or ::1)."
+            )
 
 
 settings = Settings()

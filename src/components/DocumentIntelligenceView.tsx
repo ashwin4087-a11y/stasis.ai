@@ -37,6 +37,7 @@ interface DocumentIntelligenceViewProps {
   onDeleteCollection: (collectionId: string) => void;
   onOpenCollectionInCopilot: (collectionId: string) => void;
   onOpenDocumentInCopilot: (doc: LegalDocument) => void;
+  readOnly?: boolean;
 }
 
 export const DocumentIntelligenceView: React.FC<
@@ -55,6 +56,7 @@ export const DocumentIntelligenceView: React.FC<
   onDeleteCollection,
   onOpenCollectionInCopilot,
   onOpenDocumentInCopilot,
+  readOnly = false,
 }) => {
   const visibleDocuments = showSamples
     ? [...liveDocuments, ...sampleDocuments]
@@ -298,7 +300,9 @@ export const DocumentIntelligenceView: React.FC<
             Documents &amp; Collections
           </h1>
           <p className="body-6 text-[var(--text-secondary)] mt-0.5">
-            Upload PDFs to the vector index, inspect extracted passages, and group research collections.
+            {readOnly
+              ? 'Browse indexed demo documents, inspect extracted passages, and group research collections.'
+              : 'Upload PDFs to the vector index, inspect extracted passages, and group research collections.'}
           </p>
         </div>
 
@@ -336,34 +340,38 @@ export const DocumentIntelligenceView: React.FC<
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <label className="flex items-center gap-1.5 caption-3 text-[var(--text-secondary)] bg-[var(--surface-card-inset)] border border-[var(--border-card)] rounded-lg px-2.5 py-1.5">
-              <span>Domain:</span>
-              <select
-                id="doc-upload-domain"
-                value={uploadDomain}
-                onChange={(event) =>
-                  setUploadDomain(event.target.value as ResearchDomain)
-                }
-                aria-label="Upload document domain"
-                className="bg-transparent text-[var(--text-primary)] font-medium focus:outline-none cursor-pointer"
-              >
-                <option value="academic">Academic</option>
-                <option value="legal">Legal</option>
-              </select>
-            </label>
+            {!readOnly && (
+              <>
+                <label className="flex items-center gap-1.5 caption-3 text-[var(--text-secondary)] bg-[var(--surface-card-inset)] border border-[var(--border-card)] rounded-lg px-2.5 py-1.5">
+                  <span>Domain:</span>
+                  <select
+                    id="doc-upload-domain"
+                    value={uploadDomain}
+                    onChange={(event) =>
+                      setUploadDomain(event.target.value as ResearchDomain)
+                    }
+                    aria-label="Upload document domain"
+                    className="bg-transparent text-[var(--text-primary)] font-medium focus:outline-none cursor-pointer"
+                  >
+                    <option value="academic">Academic</option>
+                    <option value="legal">Legal</option>
+                  </select>
+                </label>
 
-            <label className="button-xsm py-2 px-3.5 text-[var(--text-on-dark)] bg-[var(--action-primary)] hover:bg-[var(--surface-forest-elevated)] rounded-lg flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0">
-              <UploadSimple size={15} />
-              <span>{isUploading ? 'Uploading...' : 'Upload PDF'}</span>
-              <input
-                type="file"
-                accept=".pdf,application/pdf"
-                disabled={isUploading}
-                onChange={handleUploadPdf}
-                aria-label="Upload a PDF for indexing"
-                className="sr-only"
-              />
-            </label>
+                <label className="button-xsm py-2 px-3.5 text-[var(--text-on-dark)] bg-[var(--action-primary)] hover:bg-[var(--surface-forest-elevated)] rounded-lg flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0">
+                  <UploadSimple size={15} />
+                  <span>{isUploading ? 'Uploading...' : 'Upload PDF'}</span>
+                  <input
+                    type="file"
+                    accept=".pdf,application/pdf"
+                    disabled={isUploading}
+                    onChange={handleUploadPdf}
+                    aria-label="Upload a PDF for indexing"
+                    className="sr-only"
+                  />
+                </label>
+              </>
+            )}
 
             <button
               type="button"
@@ -392,6 +400,7 @@ export const DocumentIntelligenceView: React.FC<
       </div>
 
       {/* Optional Legal Dates (relevant when uploading legal instruments) */}
+      {!readOnly && (
       <details className="px-4 py-3 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-xl">
         <summary className="caption-3 text-[var(--text-primary)] cursor-pointer">
           Optional document dates &amp; jurisdiction (for Legal PDFs)
@@ -427,6 +436,7 @@ export const DocumentIntelligenceView: React.FC<
           ))}
         </div>
       </details>
+      )}
 
       {showSamples && (
         <div
@@ -489,18 +499,20 @@ export const DocumentIntelligenceView: React.FC<
             </p>
           </div>
           <div className="flex flex-wrap items-center justify-center gap-3">
-            <label className="button-sm py-2 px-4 text-[var(--text-on-dark)] bg-[var(--action-primary)] hover:bg-[var(--surface-forest-elevated)] rounded-lg inline-flex items-center gap-2 cursor-pointer">
-              <UploadSimple size={16} weight="bold" />
-              <span>Upload your first PDF</span>
-              <input
-                type="file"
-                accept=".pdf,application/pdf"
-                disabled={isUploading}
-                onChange={handleUploadPdf}
-                aria-label="Upload your first PDF"
-                className="sr-only"
-              />
-            </label>
+            {!readOnly && (
+              <label className="button-sm py-2 px-4 text-[var(--text-on-dark)] bg-[var(--action-primary)] hover:bg-[var(--surface-forest-elevated)] rounded-lg inline-flex items-center gap-2 cursor-pointer">
+                <UploadSimple size={16} weight="bold" />
+                <span>Upload your first PDF</span>
+                <input
+                  type="file"
+                  accept=".pdf,application/pdf"
+                  disabled={isUploading}
+                  onChange={handleUploadPdf}
+                  aria-label="Upload your first PDF"
+                  className="sr-only"
+                />
+              </label>
+            )}
             <button
               type="button"
               onClick={onToggleSamples}
@@ -670,7 +682,9 @@ export const DocumentIntelligenceView: React.FC<
                         <span>Ask</span>
                       </button>
                     )}
-                    {selectedDoc.type === 'Uploaded PDF' && onDeleteDocument && (
+                    {!readOnly &&
+                      selectedDoc.type === 'Uploaded PDF' &&
+                      onDeleteDocument && (
                       <button
                         type="button"
                         onClick={() => void handleDeleteUploadedDocument(selectedDoc)}

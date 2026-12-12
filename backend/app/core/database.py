@@ -22,7 +22,7 @@ class Base(DeclarativeBase):
 @lru_cache(maxsize=1)
 def get_engine() -> Engine:
     try:
-        database_url = settings.get_database_url()
+        database_url = settings.get_active_database_url()
     except ValueError as exc:
         raise BackendConfigurationError("DATABASE_URL is invalid.") from exc
     if not database_url:
@@ -78,7 +78,7 @@ def dispose_engine() -> None:
 def verify_postgres_connection() -> dict:
     """Verifies PostgreSQL connectivity and pgvector extension readiness without disclosing host/version metadata."""
     try:
-        database_url = settings.get_database_url()
+        database_url = settings.get_active_database_url()
     except ValueError:
         logger.error("PostgreSQL connection probe failed due to invalid DATABASE_URL.")
         return {"connected": False, "vector_extension_available": False}

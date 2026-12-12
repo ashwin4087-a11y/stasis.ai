@@ -1,14 +1,15 @@
 from contextlib import asynccontextmanager
 import logging
+from pathlib import Path
 from urllib.parse import urlsplit
 
-from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.concurrency import run_in_threadpool
 
-from app.core.config import Settings, settings
+from app.core.config import Settings, _BACKEND_DIR, settings
 from app.core.database import dispose_engine
 from app.core.errors import (
     BackendConfigurationError,
@@ -16,8 +17,10 @@ from app.core.errors import (
     ModelOutputError,
     ModelProviderError,
 )
+from app.core.evaluator import EvaluatorRuntimeState, EvaluatorSecurityMiddleware
 from app.core.logging import setup_logging
 from app.api.v1.router import api_router
+from app.api.v1.routes import auth as evaluator_auth
 from app.services.embeddings import warmup_local_models
 from app.services.llm_service import (
     OllamaError,
@@ -50,12 +53,23 @@ def _is_non_loopback_http_url(raw_url: str) -> bool:
 @asynccontextmanager
 async def _lifespan(application: FastAPI):
     config: Settings = getattr(application.state, "config", settings)
-    if not config.is_development and not config.get_api_token():
+    if (
+        not config.is_development
+        and not config.STASIS_EVALUATOR_MODE
+        and not config.get_api_token()
+    ):
         raise BackendConfigurationError(
             "STASIS_API_TOKEN must be configured outside development."
         )
+    if config.STASIS_EVALUATOR_MODE:
+        try:
+            config._validate_evaluator_settings()
+        except ValueError as exc:
+            raise BackendConfigurationError(str(exc)) from exc
     if not config.is_development:
-        if any(_is_insecure_production_origin(origin) for origin in config.ALLOWED_ORIGINS):
+        if not config.STASIS_EVALUATOR_MODE and any(
+            _is_insecure_production_origin(origin) for origin in config.ALLOWED_ORIGINS
+        ):
             logger.warning(
                 "ALLOWED_ORIGINS includes non-HTTPS or localhost origins outside development; restrict ALLOWED_ORIGINS to explicit HTTPS deployment origins."
             )
@@ -79,8 +93,22 @@ async def _lifespan(application: FastAPI):
         await run_in_threadpool(dispose_engine)
 
 
+def _resolve_evaluator_dist_dir(config: Settings) -> Path:
+    raw = Path(config.STASIS_EVALUATOR_DIST_DIR)
+    return raw.resolve() if raw.is_absolute() else (_BACKEND_DIR / raw).resolve()
+
+
+def _safe_dist_file(base_dir: Path, relative_path: str) -> Path | None:
+    if "\x00" in relative_path or "\\" in relative_path:
+        return None
+    candidate = (base_dir / relative_path).resolve()
+    if not candidate.is_relative_to(base_dir) or not candidate.is_file():
+        return None
+    return candidate
+
+
 def create_app(config: Settings = settings) -> FastAPI:
-    is_dev = config.is_development
+    is_dev = config.is_development and not config.STASIS_EVALUATOR_MODE
     application = FastAPI(
         title=config.PROJECT_NAME,
         version=config.VERSION,
@@ -91,14 +119,26 @@ def create_app(config: Settings = settings) -> FastAPI:
         lifespan=_lifespan,
     )
     application.state.config = config
+    if config.STASIS_EVALUATOR_MODE:
+        application.state.evaluator = EvaluatorRuntimeState.from_settings(config)
 
     application.add_middleware(
         CORSMiddleware,
-        allow_origins=config.ALLOWED_ORIGINS,
+        allow_origins=[] if config.STASIS_EVALUATOR_MODE else config.ALLOWED_ORIGINS,
         allow_credentials=False,
         allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
-        allow_headers=["Content-Type", "X-Stasis-Api-Key", "Accept"],
+        allow_headers=[
+            "Content-Type",
+            "X-Stasis-Api-Key",
+            "Accept",
+            "X-Requested-With",
+        ],
     )
+    if config.STASIS_EVALUATOR_MODE:
+        application.add_middleware(EvaluatorSecurityMiddleware)
+        application.include_router(
+            evaluator_auth.router, prefix="/api/auth", tags=["auth"]
+        )
 
     application.include_router(api_router, prefix=config.API_V1_STR)
 
@@ -189,12 +229,44 @@ def create_app(config: Settings = settings) -> FastAPI:
     @application.get("/health", tags=["system"])
     async def root_health_check() -> dict:
         """Sanitized baseline liveness check without internal environment metadata."""
+        if config.STASIS_EVALUATOR_MODE:
+            return {"status": "ok"}
         return {
             "status": "ok",
             "service": config.PROJECT_NAME,
             "version": config.VERSION,
             "horizon": "Horizon 1 Foundation",
         }
+
+    if config.STASIS_EVALUATOR_MODE:
+        dist_dir = _resolve_evaluator_dist_dir(config)
+
+        @application.get("/", include_in_schema=False)
+        @application.get("/login", include_in_schema=False)
+        async def serve_evaluator_spa():
+            index_file = _safe_dist_file(dist_dir, "index.html")
+            if index_file is None:
+                raise HTTPException(
+                    status_code=503,
+                    detail="Built frontend assets are unavailable.",
+                )
+            return FileResponse(index_file, media_type="text/html")
+
+        @application.get("/assets/{asset_path:path}", include_in_schema=False)
+        async def serve_evaluator_asset(asset_path: str):
+            assets_root = (dist_dir / "assets").resolve()
+            asset_file = _safe_dist_file(assets_root, asset_path)
+            if asset_file is None:
+                raise HTTPException(status_code=404, detail="Not Found")
+            return FileResponse(asset_file)
+
+        @application.get("/src/assets/{asset_path:path}", include_in_schema=False)
+        async def serve_evaluator_src_asset(asset_path: str):
+            src_assets_root = (dist_dir / "src" / "assets").resolve()
+            asset_file = _safe_dist_file(src_assets_root, asset_path)
+            if asset_file is None:
+                raise HTTPException(status_code=404, detail="Not Found")
+            return FileResponse(asset_file)
 
     return application
 

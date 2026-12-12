@@ -37,6 +37,7 @@ interface ComparisonViewerProps {
   ) => void;
   mode?: 'comparison' | 'findings';
   onOpenInComparison?: (findingId: string) => void;
+  readOnly?: boolean;
 }
 
 interface ProvisionDraft {
@@ -97,6 +98,7 @@ export const ComparisonViewer: React.FC<ComparisonViewerProps> = ({
   onUpdateFindingStatus,
   mode = 'comparison',
   onOpenInComparison,
+  readOnly = false,
 }) => {
   const [showSamples, setShowSamples] = useState<boolean>(false);
   const selectableDocuments = showSamples
@@ -133,7 +135,9 @@ export const ComparisonViewer: React.FC<ComparisonViewerProps> = ({
     null
   );
 
-  const [activeViewMode, setActiveViewMode] = useState<ComparisonViewMode>(mode);
+  const initialViewMode: ComparisonViewMode = readOnly ? 'versions' : mode;
+  const [activeViewMode, setActiveViewMode] =
+    useState<ComparisonViewMode>(initialViewMode);
   const [baseVersionDocId, setBaseVersionDocId] = useState<string>('');
   const [targetVersionDocId, setTargetVersionDocId] = useState<string>('');
   const [includeUnchangedPassages, setIncludeUnchangedPassages] =
@@ -148,8 +152,8 @@ export const ComparisonViewer: React.FC<ComparisonViewerProps> = ({
   );
 
   useEffect(() => {
-    setActiveViewMode(mode);
-  }, [mode]);
+    setActiveViewMode(readOnly ? 'versions' : mode);
+  }, [mode, readOnly]);
 
   useEffect(() => {
     if (documents.length === 0) {
@@ -574,17 +578,19 @@ export const ComparisonViewer: React.FC<ComparisonViewerProps> = ({
               </button>
             )}
             <div className="flex items-center gap-1 p-1 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-lg">
-              <button
-                type="button"
-                onClick={() => setActiveViewMode('comparison')}
-                className={`button-xsm py-1 px-2.5 rounded-md cursor-pointer ${
-                  activeViewMode === 'comparison'
-                    ? 'bg-[var(--action-primary)] text-[var(--text-on-dark)]'
-                    : 'text-[var(--text-secondary)]'
-                }`}
-              >
-                Compare
-              </button>
+              {!readOnly && (
+                <button
+                  type="button"
+                  onClick={() => setActiveViewMode('comparison')}
+                  className={`button-xsm py-1 px-2.5 rounded-md cursor-pointer ${
+                    activeViewMode === 'comparison'
+                      ? 'bg-[var(--action-primary)] text-[var(--text-on-dark)]'
+                      : 'text-[var(--text-secondary)]'
+                  }`}
+                >
+                  Compare
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setActiveViewMode('versions')}

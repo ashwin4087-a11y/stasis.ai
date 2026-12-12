@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from starlette.concurrency import run_in_threadpool
 from app.api.v1.routes import (
     agent_workflow,
@@ -9,6 +9,7 @@ from app.api.v1.routes import (
     findings,
     policy_audit,
 )
+from app.core.config import settings
 from app.core.database import verify_postgres_connection
 from app.core.security import require_api_key
 
@@ -16,8 +17,11 @@ api_router = APIRouter()
 
 
 @api_router.get("/health", tags=["system"])
-async def v1_health_check() -> dict:
+async def v1_health_check(request: Request) -> dict:
     """Versioned v1 health check and PostgreSQL connection probe."""
+    active_config = getattr(request.app.state, "config", settings)
+    if active_config.STASIS_EVALUATOR_MODE:
+        return {"status": "ok"}
     db_status = await run_in_threadpool(verify_postgres_connection)
     return {
         "status": (

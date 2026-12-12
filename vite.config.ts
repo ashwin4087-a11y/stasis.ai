@@ -4,6 +4,18 @@ import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
 
+const tailscaleAllowedHosts = ['.ts.net'];
+const localBackendProxy = {
+  '/api/v1': {
+    target: 'http://127.0.0.1:8000',
+    changeOrigin: true,
+  },
+  '/health': {
+    target: 'http://127.0.0.1:8000',
+    changeOrigin: true,
+  },
+};
+
 export default defineConfig(() => {
   return {
     plugins: [
@@ -52,10 +64,16 @@ export default defineConfig(() => {
       },
     },
     server: {
+      allowedHosts: tailscaleAllowedHosts,
+      proxy: localBackendProxy,
       // HMR can be disabled via DISABLE_HMR=true during automated edits.
       hmr: process.env.DISABLE_HMR !== 'true',
       // Disable file watching when DISABLE_HMR is true to save CPU during automated edits.
       watch: process.env.DISABLE_HMR === 'true' ? null : {},
+    },
+    preview: {
+      allowedHosts: tailscaleAllowedHosts,
+      proxy: localBackendProxy,
     },
   };
 });

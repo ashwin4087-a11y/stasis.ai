@@ -495,7 +495,7 @@ async def answer_copilot(
         document_ids=request.document_ids,
         domain=profile.name,
     )
-    release_read_session(db)
+    await run_in_threadpool(release_read_session, db)
     retrieval_ms = (time.perf_counter() - retrieval_start) * 1000.0
     if not selected:
         logger.info(
@@ -586,7 +586,8 @@ async def answer_copilot(
     generation_ms = (time.perf_counter() - generation_start) * 1000.0
     verification_start = time.perf_counter()
     try:
-        model_output, verified_citations = _verify_copilot_model_output(
+        model_output, verified_citations = await run_in_threadpool(
+            _verify_copilot_model_output,
             generation.response,
             selected=selected,
             evidence_by_index=evidence_by_index,
@@ -598,7 +599,8 @@ async def answer_copilot(
             profile.name,
             first_error,
         )
-        specific_feedback = _diagnose_verification_failure(
+        specific_feedback = await run_in_threadpool(
+            _diagnose_verification_failure,
             generation.response,
             evidence_by_index=evidence_by_index,
             selected=selected,
@@ -621,7 +623,8 @@ async def answer_copilot(
         generation_ms += (time.perf_counter() - retry_generation_start) * 1000.0
         verification_start = time.perf_counter()
         try:
-            model_output, verified_citations = _verify_copilot_model_output(
+            model_output, verified_citations = await run_in_threadpool(
+                _verify_copilot_model_output,
                 generation.response,
                 selected=selected,
                 evidence_by_index=evidence_by_index,

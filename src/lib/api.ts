@@ -19,6 +19,11 @@ export function resolveApiEndpoints(configuredBaseUrl?: string): {
 const { apiBaseUrl: API_BASE_URL, rootApiUrl: ROOT_API_URL } =
   resolveApiEndpoints(import.meta.env?.VITE_STASIS_API_BASE_URL);
 const configuredApiToken = (import.meta.env?.VITE_STASIS_API_TOKEN || '').trim();
+let unauthorizedHandler: (() => void) | null = null;
+
+export function registerUnauthorizedHandler(handler: (() => void) | null): void {
+  unauthorizedHandler = handler;
+}
 
 export interface CopilotCitation {
   documentId: string;
@@ -246,21 +251,29 @@ export function createStasisApiClient(options?: {
 
   async function requestWithClient<TResponse>(
     url: string,
-    init: RequestInit
+    init: RequestInit,
+    requestOptions?: { skipUnauthorizedCallback?: boolean }
   ): Promise<TResponse> {
     const headers = new Headers(init.headers);
+    if (!headers.has('X-Requested-With')) {
+      headers.set('X-Requested-With', 'STASIS');
+    }
     if (apiToken && !headers.has('X-Stasis-Api-Key')) {
       headers.set('X-Stasis-Api-Key', apiToken);
     }
     let response: globalThis.Response;
     try {
-      response = await fetch(url, { ...init, headers });
+      response = await fetch(url, {
+        ...init,
+        headers,
+        credentials: 'same-origin',
+      });
     } catch {
       throw new Error(
         `Could not connect to the STASIS API at ${apiBaseUrl}. Check the FastAPI server and VITE_STASIS_API_BASE_URL.`
       );
     }
-    return parseResponse<TResponse>(response);
+    return parseResponse<TResponse>(response, requestOptions);
   }
 
   function getJsonWithClient<TResponse>(path: string): Promise<TResponse> {
@@ -421,21 +434,81 @@ export function createStasisApiClient(options?: {
         target === 'root' ? `${rootApiUrl}/health` : `${apiBaseUrl}/health`;
       return requestWithClient<Record<string, unknown>>(url, { method: 'GET' });
     },
+
+    async getAuthSession(): Promise<{
+      evaluatorMode: boolean;
+      role: 'evaluator' | null;
+    }> {
+      const url = `${rootApiUrl}/api/auth/session`;
+      let response: globalThis.Response;
+      try {
+        response = await fetch(url, {
+          method: 'GET',
+          headers: { 'X-Requested-With': 'STASIS' },
+          credentials: 'same-origin',
+        });
+      } catch {
+        throw new Error(
+          `Could not connect to the STASIS API at ${apiBaseUrl}.`
+        );
+      }
+      if (response.status === 404) {
+        return { evaluatorMode: false, role: null };
+      }
+      if (response.status === 401) {
+        return { evaluatorMode: true, role: null };
+      }
+      const payload = await parseResponse<{ role?: string }>(response, {
+        skipUnauthorizedCallback: true,
+      });
+      return {
+        evaluatorMode: true,
+        role: payload.role === 'evaluator' ? 'evaluator' : null,
+      };
+    },
+
+    loginEvaluator(password: string) {
+      return requestWithClient<{ role: string }>(
+        `${rootApiUrl}/api/auth/login`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ password }),
+        },
+        { skipUnauthorizedCallback: true }
+      );
+    },
+
+    logoutEvaluator() {
+      return requestWithClient<{ status: string }>(
+        `${rootApiUrl}/api/auth/logout`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({}),
+        },
+        { skipUnauthorizedCallback: true }
+      );
+    },
   };
 }
 
 export const stasisApi = createStasisApiClient();
 
 async function parseResponse<TResponse>(
-  response: globalThis.Response
+  response: globalThis.Response,
+  options?: { skipUnauthorizedCallback?: boolean }
 ): Promise<TResponse> {
   let payload: unknown;
   try {
     payload = await response.json();
   } catch {
     if (response.status === 401) {
+      if (!options?.skipUnauthorizedCallback) {
+        unauthorizedHandler?.();
+      }
       throw new Error(
-        'API authentication failed (HTTP 401). Ensure the reverse proxy injects X-Stasis-Api-Key (or configure a local dev token) without placing secrets in the frontend build.'
+        'Authentication required (HTTP 401). Please sign in or check reverse-proxy X-Stasis-Api-Key injection.'
       );
     }
     throw new Error(`STASIS API returned invalid JSON (HTTP ${response.status}).`);
@@ -454,9 +527,13 @@ async function parseResponse<TResponse>(
         ? detail
         : undefined;
     if (response.status === 401) {
+      if (options?.skipUnauthorizedCallback) {
+        throw new Error(message || 'Invalid credentials');
+      }
+      unauthorizedHandler?.();
       const detailPrefix = message ? `${message} ` : '';
       throw new Error(
-        `API authentication failed (HTTP 401): ${detailPrefix}Ensure the reverse proxy injects X-Stasis-Api-Key without exposing STASIS_API_TOKEN in the React bundle.`
+        `Authentication required (HTTP 401): ${detailPrefix}Sign in or ensure the reverse proxy injects X-Stasis-Api-Key.`
       );
     }
     throw new Error(
