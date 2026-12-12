@@ -270,3 +270,79 @@
   font-weight: 400;
   font-style: normal;
 }
+
+/* Editorial Landing Page Dark Forest × Sand Beige Scope (isolated from workspace palette) */
+.stasis-landing-scope {
+  --stasis-forest: #203D32;
+  --stasis-dark-forest: #172F27;
+  --stasis-deep-forest: #13261F;
+  --stasis-elevated-forest: #1B362D;
+  --stasis-forest-surface: #304D40;
+  --stasis-sand-beige: #E9DFC9;
+  --stasis-warm-sand: #D9C9AC;
+  --stasis-soft-ivory: #F6F2E9;
+  --stasis-pure-paper: #FCFAF5;
+  --stasis-terracotta: #B98261;
+  --stasis-champagne: #C5AE83;
+  --stasis-sage: #9BA58A;
+
+  --bg-dark-0: var(--stasis-deep-forest);
+  --bg-dark-1: var(--stasis-dark-forest);
+  --bg-dark-2: var(--stasis-forest);
+  --bg-dark-3: var(--stasis-forest-surface);
+  --bg-dark-4: var(--stasis-forest-surface);
+  --bg-dark-warm: var(--stasis-elevated-forest);
+
+  --surface-page: var(--stasis-dark-forest);
+  --surface-elevated: var(--stasis-elevated-forest);
+  --surface-thesis: var(--stasis-elevated-forest);
+  --surface-footer: var(--stasis-deep-forest);
+  --surface-card: var(--stasis-forest);
+  --surface-card-inner: var(--stasis-dark-forest);
+  --surface-card-inset: var(--stasis-dark-forest);
+  --surface-card-elevated: var(--stasis-forest-surface);
+  --surface-nav: var(--stasis-dark-forest);
+  --surface-forest: var(--stasis-forest);
+  --surface-forest-card: var(--stasis-forest-surface);
+  --surface-forest-elevated: var(--stasis-forest-surface);
+
+  --border-subtle: var(--stasis-forest-surface);
+  --border-card: var(--stasis-forest-surface);
+  --border-forest: var(--stasis-forest-surface);
+  --border-sand: var(--stasis-sand-beige);
+
+  --text-primary: var(--stasis-soft-ivory);
+  --text-secondary: var(--stasis-sand-beige);
+  --text-muted: var(--stasis-sage);
+  --text-metadata: var(--stasis-sage);
+  --action-primary: var(--stasis-terracotta);
+  --highlight-active: var(--stasis-sand-beige);
+}
+
+.stasis-landing-scope .heading-1 {
+  font-size: 3.75rem;
+  line-height: 1;
+}
+
+.stasis-landing-scope .heading-2 {
+  font-size: 3rem;
+  line-height: 1;
+}
+
+.stasis-landing-scope .heading-3 {
+  font-size: 2.25rem;
+  line-height: 2.5rem;
+}
+
+.stasis-landing-scope .heading-4 {
+  font-size: 1.875rem;
+  line-height: 2.25rem;
+}
+
+/* Hero Text-Only Gradient Rule (Left to right Soft Ivory #F6F2E9 to Warm Sand #D9C9AC) */
+.hero-heading-gradient-dark {
+  background: linear-gradient(90deg, #F6F2E9 0%, #D9C9AC 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+}

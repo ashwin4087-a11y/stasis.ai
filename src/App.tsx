@@ -1,6 +1,16 @@
 import React, { Suspense, lazy, useEffect, useState } from 'react';
-import { stasisApi, toLegalDocument } from './lib/api';
+import {
+  registerUnauthorizedHandler,
+  stasisApi,
+  toLegalDocument,
+} from './lib/api';
 import { pruneDeletedDocumentFromCollections } from './lib/copilotCitationState';
+import {
+  NormalAppRoute,
+  resolveNormalAppRoute,
+} from './lib/normalRouting';
+import { EditorialLandingView } from './components/layout/EditorialLandingView';
+import { EvaluatorLogin } from './components/EvaluatorLogin';
 import {
   INITIAL_DOCUMENTS,
   INITIAL_CLAIMS,
@@ -53,6 +63,7 @@ import {
   Wrench,
   Pulse,
   List,
+  SignOut,
   X,
 } from '@phosphor-icons/react';
 
@@ -100,6 +111,17 @@ export default function App() {
     null
   );
   const [backendLoadError, setBackendLoadError] = useState<string | null>(null);
+  const [authStatus, setAuthStatus] = useState<
+    'checking' | 'login_required' | 'authenticated'
+  >('checking');
+  const [evaluatorMode, setEvaluatorMode] = useState<boolean>(false);
+  const [sessionRole, setSessionRole] = useState<'evaluator' | null>(null);
+  const [normalRoute, setNormalRoute] = useState<NormalAppRoute>(() =>
+    typeof window !== 'undefined'
+      ? resolveNormalAppRoute(window.location.pathname)
+      : 'landing'
+  );
+  const isEvaluator = evaluatorMode && sessionRole === 'evaluator';
 
   useEffect(() => {
     try {
@@ -131,14 +153,39 @@ export default function App() {
   };
 
   useEffect(() => {
+    registerUnauthorizedHandler(() => {
+      setSessionRole(null);
+      setLiveDocuments([]);
+      setAuthStatus('login_required');
+      if (typeof window !== 'undefined' && window.location.pathname !== '/login') {
+        window.history.replaceState(null, '', '/login');
+      }
+    });
+    return () => registerUnauthorizedHandler(null);
+  }, []);
+
+  useEffect(() => {
     let active = true;
     void (async () => {
       try {
+        const session = await stasisApi.getAuthSession();
+        if (!active) return;
+        setEvaluatorMode(session.evaluatorMode);
+        setSessionRole(session.role);
+        if (session.evaluatorMode && session.role !== 'evaluator') {
+          setAuthStatus('login_required');
+          if (typeof window !== 'undefined' && window.location.pathname !== '/login') {
+            window.history.replaceState(null, '', '/login');
+          }
+          return;
+        }
+        setAuthStatus('authenticated');
         await syncLiveDocuments();
         if (!active) return;
         setBackendLoadError(null);
       } catch (err) {
         if (!active) return;
+        setAuthStatus('authenticated');
         setBackendLoadError(
           err instanceof Error
             ? err.message
@@ -151,9 +198,83 @@ export default function App() {
     };
   }, []);
 
-  const { scrollToTop } = useMotion();
+  const handleEvaluatorLogin = async (password: string) => {
+    const result = await stasisApi.loginEvaluator(password);
+    setEvaluatorMode(true);
+    setSessionRole(result.role === 'evaluator' ? 'evaluator' : null);
+    setAuthStatus('authenticated');
+    if (typeof window !== 'undefined' && window.location.pathname === '/login') {
+      window.history.replaceState(null, '', '/');
+    }
+    try {
+      await syncLiveDocuments();
+      setBackendLoadError(null);
+    } catch (err) {
+      setBackendLoadError(
+        err instanceof Error
+          ? err.message
+          : 'Could not reach the local FastAPI backend.'
+      );
+    }
+  };
+
+  const handleEvaluatorLogout = async () => {
+    try {
+      await stasisApi.logoutEvaluator();
+    } catch {
+      // Ignore network errors while clearing client session state.
+    }
+    setSessionRole(null);
+    setLiveDocuments([]);
+    setAuthStatus('login_required');
+    if (typeof window !== 'undefined' && window.location.pathname !== '/login') {
+      window.history.replaceState(null, '', '/login');
+    }
+  };
+
+  const { scrollToTop, setSmoothScrollEnabled } = useMotion();
+
+  useEffect(() => {
+    const isLandingActive =
+      !evaluatorMode &&
+      authStatus === 'authenticated' &&
+      normalRoute === 'landing';
+    setSmoothScrollEnabled(isLandingActive);
+  }, [authStatus, evaluatorMode, normalRoute, setSmoothScrollEnabled]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handlePopState = () => {
+      setNormalRoute(resolveNormalAppRoute(window.location.pathname));
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
+  const handleEnterWorkspace = () => {
+    if (
+      typeof window !== 'undefined' &&
+      resolveNormalAppRoute(window.location.pathname) !== 'workspace'
+    ) {
+      window.history.pushState(null, '', '/workspace');
+    }
+    setNormalRoute('workspace');
+    scrollToTop();
+  };
+
+  const handleReturnToLanding = () => {
+    if (typeof window !== 'undefined' && window.location.pathname !== '/') {
+      window.history.pushState(null, '', '/');
+    }
+    setNormalRoute('landing');
+    setMobileSidebarOpen(false);
+    scrollToTop();
+  };
 
   const handleSelectWorkspaceSection = (section: WorkspaceSectionId) => {
+    if (isEvaluator && section === 'tools') {
+      return;
+    }
     setActiveSection(section);
     setMobileSidebarOpen(false);
     scrollToTop();
@@ -337,11 +458,15 @@ export default function App() {
     label: string;
     icon: React.FC<{ size?: number; className?: string }>;
   }[] = [
-    {
-      id: 'tools',
-      label: 'Legal Tools',
-      icon: Wrench,
-    },
+    ...(!isEvaluator
+      ? [
+          {
+            id: 'tools' as const,
+            label: 'Legal Tools',
+            icon: Wrench,
+          },
+        ]
+      : []),
     {
       id: 'system',
       label: 'System Status',
@@ -360,6 +485,72 @@ export default function App() {
   };
 
   const isCopilotViewport = activeSection === 'research';
+
+  if (authStatus === 'checking') {
+    return (
+      <div className="min-h-screen bg-[var(--surface-page)] text-[var(--text-primary)] flex items-center justify-center p-6">
+        <div
+          role="status"
+          className="px-5 py-3 rounded-xl bg-[var(--surface-card)] border border-[var(--border-card)] caption-2 text-[var(--text-secondary)]"
+        >
+          Checking session...
+        </div>
+      </div>
+    );
+  }
+
+  if (authStatus === 'login_required') {
+    return <EvaluatorLogin onLogin={handleEvaluatorLogin} />;
+  }
+
+  if (!evaluatorMode && normalRoute === 'landing') {
+    return <EditorialLandingView onOpenWorkspace={handleEnterWorkspace} />;
+  }
+
+  if (!evaluatorMode && normalRoute === 'not_found') {
+    const requestedPath =
+      typeof window !== 'undefined' ? window.location.pathname : '/';
+    return (
+      <div className="min-h-screen bg-[var(--surface-page)] text-[var(--text-primary)] flex items-center justify-center p-6">
+        <div className="max-w-[480px] w-full p-6 bg-[var(--surface-card)] border border-[var(--border-card)] rounded-2xl space-y-5 shadow-sm">
+          <div className="p-4 rounded-xl bg-[var(--surface-nav)] border border-[var(--border-forest)] flex items-center justify-between gap-3">
+            <BrandLogo size="md" onClick={handleReturnToLanding} ariaLabel="STASIS.ai home" />
+            <span className="caption-4 font-mono px-2.5 py-1 rounded-md bg-[var(--surface-forest)] border border-[var(--accent-gold)]/50 text-[var(--text-on-dark)]">
+              404 NOT FOUND
+            </span>
+          </div>
+          <div className="space-y-2">
+            <h1 className="heading-4 text-[var(--text-primary)]">
+              Page not found
+            </h1>
+            <p className="body-6 text-[var(--text-secondary)]">
+              The requested route{' '}
+              <code className="font-mono px-1.5 py-0.5 rounded bg-[var(--surface-card-inset)] border border-[var(--border-card)] text-[var(--text-primary)]">
+                {requestedPath}
+              </code>{' '}
+              does not exist in STASIS.ai.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-3 pt-1">
+            <button
+              type="button"
+              onClick={handleReturnToLanding}
+              className="button-sm py-2 px-4 rounded-lg bg-[var(--action-primary)] hover:bg-[var(--surface-forest-elevated)] text-[var(--text-on-dark)] cursor-pointer"
+            >
+              Return to homepage
+            </button>
+            <button
+              type="button"
+              onClick={handleEnterWorkspace}
+              className="button-sm py-2 px-4 rounded-lg bg-[var(--surface-card-inset)] hover:bg-[var(--surface-card-elevated)] border border-[var(--border-card)] text-[var(--text-primary)] cursor-pointer"
+            >
+              Open workspace
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div
@@ -499,7 +690,7 @@ export default function App() {
         </div>
 
         {/* Sidebar Scope Summary */}
-        <div className="p-5 border-t border-[var(--border-forest)] bg-[var(--surface-nav)]">
+        <div className="p-5 border-t border-[var(--border-forest)] bg-[var(--surface-nav)] space-y-3">
           <div className="caption-4 font-mono space-y-1">
             <div className="text-[var(--accent-gold)] font-semibold">
               {activeCollection ? 'ACTIVE COLLECTION' : 'INDEXED CORPUS'}
@@ -510,6 +701,25 @@ export default function App() {
                 : `${uploadedDocumentCount} live PDF${uploadedDocumentCount === 1 ? '' : 's'} · ${collections.length} collection${collections.length === 1 ? '' : 's'}`}
             </div>
           </div>
+          {!evaluatorMode && (
+            <button
+              type="button"
+              onClick={handleReturnToLanding}
+              className="w-full button-xsm py-2 px-3 rounded-lg bg-[var(--surface-nav-hover)] hover:bg-[var(--surface-forest)] border border-[var(--border-forest)] text-[var(--text-on-dark-muted)] hover:text-[var(--text-on-dark)] flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <span>Landing page</span>
+            </button>
+          )}
+          {isEvaluator && (
+            <button
+              type="button"
+              onClick={() => void handleEvaluatorLogout()}
+              className="w-full button-xsm py-2 px-3 rounded-lg bg-[var(--surface-forest)] hover:bg-[var(--surface-forest-elevated)] border border-[var(--border-forest)] text-[var(--text-on-dark)] flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <SignOut size={14} />
+              <span>Log out (Evaluator)</span>
+            </button>
+          )}
         </div>
       </aside>
 
@@ -519,6 +729,17 @@ export default function App() {
           isCopilotViewport ? 'min-h-0 h-full overflow-hidden' : ''
         }`}
       >
+        {isEvaluator && (
+          <div
+            role="note"
+            className="shrink-0 px-6 py-2 bg-[var(--surface-card-inset)] border-b border-[var(--border-sand)] flex items-center justify-between gap-3 caption-3 text-[var(--text-primary)]"
+          >
+            <span>Demo corpus — for evaluation only, not legal advice.</span>
+            <span className="hidden sm:inline font-mono caption-4 text-[var(--text-metadata)]">
+              READ-ONLY EVALUATOR SESSION
+            </span>
+          </div>
+        )}
         {!isCopilotViewport && (
           <header className="sticky top-0 z-30 flex items-center justify-between gap-4 px-6 py-3 bg-[var(--surface-card)]/95 backdrop-blur-md border-b border-[var(--border-card)]">
             <div className="flex items-center gap-3">
@@ -544,6 +765,25 @@ export default function App() {
               <span className="hidden md:inline-block caption-4 font-mono text-[var(--text-muted)]">
                 {uploadedDocumentCount} indexed · {collections.length} collections
               </span>
+              {!evaluatorMode && (
+                <button
+                  type="button"
+                  onClick={handleReturnToLanding}
+                  className="button-xsm py-2 px-2.5 bg-[var(--surface-card-inset)] hover:bg-[var(--surface-card-elevated)] border border-[var(--border-card)] rounded-lg text-[var(--text-primary)] whitespace-nowrap cursor-pointer"
+                >
+                  Overview
+                </button>
+              )}
+              {isEvaluator && (
+                <button
+                  type="button"
+                  onClick={() => void handleEvaluatorLogout()}
+                  className="button-xsm py-2 px-2.5 bg-[var(--surface-card-inset)] hover:bg-[var(--surface-card-elevated)] border border-[var(--border-card)] rounded-lg text-[var(--text-primary)] flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                >
+                  <SignOut size={14} />
+                  <span>Log out</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => handleSelectWorkspaceSection('research')}
@@ -604,12 +844,13 @@ export default function App() {
                 collections={collections}
                 activeCollectionId={activeCollectionId}
                 onAddDocument={handleAddDocument}
-                onDeleteDocument={handleDeleteDocument}
+                onDeleteDocument={isEvaluator ? undefined : handleDeleteDocument}
                 onCreateCollection={handleCreateCollection}
                 onToggleCollectionDocument={handleToggleCollectionDocument}
                 onDeleteCollection={handleDeleteCollection}
                 onOpenCollectionInCopilot={handleOpenCollectionInCopilot}
                 onOpenDocumentInCopilot={handleOpenDocumentInCopilot}
+                readOnly={isEvaluator}
               />
             )}
 
@@ -637,10 +878,11 @@ export default function App() {
                 onAddFinding={handleAddFinding}
                 onAddDocument={handleAddDocument}
                 onUpdateFindingStatus={handleUpdateFindingStatus}
+                readOnly={isEvaluator}
               />
             )}
 
-            {activeSection === 'tools' && (
+            {activeSection === 'tools' && !isEvaluator && (
               <SecondaryToolsView
                 documents={liveDocuments}
                 collections={collections}
